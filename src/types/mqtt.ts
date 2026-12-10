@@ -61,6 +61,7 @@ export interface RoomConfigPayload {
   start_hour: number
   end_hour: number
   threshold_db: number
+  breach_duration_s: number
 }
 
 export type RoomAcousticState = 'quiet' | 'breach' | 'unknown'

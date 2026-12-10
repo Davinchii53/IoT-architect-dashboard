@@ -161,12 +161,16 @@ describe('Smart Kos Dashboard integration', () => {
         start_hour: 0,
         end_hour: 0,
         threshold_db: 52.5,
+        breach_duration_s: 6,
       }),
     )
 
     render(<App />)
 
     expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('24/7 (Always On)')
+    expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
+      '52.5 dB sustained 6+ seconds',
+    )
 
     act(() => {
       activeClient.emit('connect')
@@ -187,7 +191,7 @@ describe('Smart Kos Dashboard integration', () => {
     expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('52.5 dB')
     expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Loud / Breach')
 
-    // Incoming retained/live config raises threshold to 65.0 dB and changes schedule to 22:00 - 06:00
+    // Incoming retained/live config raises threshold to 65.0 dB, sets breach_duration_s to 10, and changes schedule to 22:00 - 06:00
     act(() => {
       activeClient.emit(
         'message',
@@ -197,6 +201,7 @@ describe('Smart Kos Dashboard integration', () => {
           start_hour: 22,
           end_hour: 6,
           threshold_db: 65.0,
+          breach_duration_s: 10,
         }),
       )
     })
@@ -204,12 +209,16 @@ describe('Smart Kos Dashboard integration', () => {
     expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('65.0 dB')
     expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Quiet')
     expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:00 – 06:00')
+    expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
+      '65.0 dB sustained 10+ seconds',
+    )
     expect(JSON.parse(window.localStorage.getItem('smartkos_config_kos_kamar_01') ?? '{}')).toEqual(
       {
         enabled: true,
         start_hour: 22,
         end_hour: 6,
         threshold_db: 65,
+        breach_duration_s: 10,
       },
     )
   })
@@ -229,6 +238,9 @@ describe('Smart Kos Dashboard integration', () => {
     expect(screen.getByTestId('config-schedule-mode')).toHaveTextContent('24/7 Mode')
 
     fireEvent.change(screen.getByTestId('config-threshold-input'), { target: { value: '55.5' } })
+    fireEvent.change(screen.getByTestId('config-breach-duration-input'), {
+      target: { value: '12' },
+    })
     fireEvent.click(screen.getByTestId('config-enabled-toggle'))
 
     await act(async () => {
@@ -243,6 +255,7 @@ describe('Smart Kos Dashboard integration', () => {
         start_hour: 0,
         end_hour: 0,
         threshold_db: 55.5,
+        breach_duration_s: 12,
       }),
       opts: { qos: 1, retain: true },
     })
@@ -253,10 +266,14 @@ describe('Smart Kos Dashboard integration', () => {
         start_hour: 0,
         end_hour: 0,
         threshold_db: 55.5,
+        breach_duration_s: 12,
       },
     )
 
     expect(screen.getByTestId('config-save-button')).toHaveTextContent('Saved & synced')
     expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('Disabled')
+    expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
+      '55.5 dB sustained 12+ seconds',
+    )
   })
 })

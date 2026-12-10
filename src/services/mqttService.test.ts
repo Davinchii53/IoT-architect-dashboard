@@ -107,13 +107,16 @@ describe('connectSmartKosMqtt', () => {
     emitter.emitEvent(
       'message',
       'smartkos/kos_kamar_01/config',
-      Buffer.from('{"enabled":true,"start_hour":21,"end_hour":5,"threshold_db":55.5}'),
+      Buffer.from(
+        '{"enabled":true,"start_hour":21,"end_hour":5,"threshold_db":55.5,"breach_duration_s":7}',
+      ),
     )
     expect(onConfigMessage).toHaveBeenCalledWith({
       enabled: true,
       start_hour: 21,
       end_hour: 5,
       threshold_db: 55.5,
+      breach_duration_s: 7,
     })
 
     emitter.emitEvent('message', 'smartkos/kos_kamar_01/config', Buffer.from('{"enabled":true}'))
@@ -133,6 +136,7 @@ describe('connectSmartKosMqtt', () => {
       start_hour: 22,
       end_hour: 6,
       threshold_db: 58.0,
+      breach_duration_s: 5,
     })
     expect(emitter.publish).toHaveBeenCalledWith(
       'smartkos/kos_kamar_01/config',
@@ -141,6 +145,7 @@ describe('connectSmartKosMqtt', () => {
         start_hour: 22,
         end_hour: 6,
         threshold_db: 58,
+        breach_duration_s: 5,
       }),
       { qos: 1, retain: true },
       expect.any(Function),

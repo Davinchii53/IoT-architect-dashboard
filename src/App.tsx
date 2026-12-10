@@ -155,6 +155,7 @@ export function App() {
               syncedBufferedCount={syncedBufferedCount}
               lastBufferedSyncAt={lastBufferedSyncAt}
               thresholdDb={activeThresholdDb}
+              breachDurationS={roomConfig.breach_duration_s}
             />
           </div>
           <div className="min-w-0 lg:col-span-7">
@@ -169,7 +170,11 @@ export function App() {
         {/* Row 2: Breach Journal (7 cols) + Circadian Horizon & Edge Privacy (5 cols) */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-7">
-            <AlertLogPanel alerts={alerts} thresholdDb={activeThresholdDb} />
+            <AlertLogPanel
+              alerts={alerts}
+              thresholdDb={activeThresholdDb}
+              breachDurationS={roomConfig.breach_duration_s}
+            />
           </div>
           <div className="min-w-0 lg:col-span-5">
             <QuietHoursHorizonCard

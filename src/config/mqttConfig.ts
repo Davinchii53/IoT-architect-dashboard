@@ -15,6 +15,9 @@ export const MAX_THRESHOLD_DB = 100
 export const THRESHOLD_STEP_DB = 0.5
 
 export const SUSTAINED_BREACH_SECONDS = 3
+export const DEFAULT_BREACH_DURATION_S = SUSTAINED_BREACH_SECONDS
+export const MIN_BREACH_DURATION_S = 1
+export const MAX_BREACH_DURATION_S = 30
 export const ALERT_COOLDOWN_SECONDS = 10
 
 export const DEFAULT_CHART_CAPACITY = 80
@@ -30,6 +33,7 @@ export const DEFAULT_ROOM_CONFIG: RoomConfigPayload = {
   start_hour: DEFAULT_QUIET_START_HOUR,
   end_hour: DEFAULT_QUIET_END_HOUR,
   threshold_db: DEFAULT_THRESHOLD_DB,
+  breach_duration_s: DEFAULT_BREACH_DURATION_S,
 }
 
 export function buildConfigStorageKey(roomId: string = DEFAULT_ROOM_ID): string {

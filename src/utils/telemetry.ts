@@ -1,9 +1,12 @@
 import {
+  DEFAULT_BREACH_DURATION_S,
   DEFAULT_ROOM_CONFIG,
   DEFAULT_THRESHOLD_DB,
   MAX_ALERT_HISTORY,
+  MAX_BREACH_DURATION_S,
   MAX_CHART_CAPACITY,
   MAX_THRESHOLD_DB,
+  MIN_BREACH_DURATION_S,
   MIN_THRESHOLD_DB,
   buildConfigStorageKey,
 } from '../config/mqttConfig'
@@ -129,11 +132,26 @@ export function parseConfigPayload(raw: string): RoomConfigPayload | null {
   ) {
     return null
   }
+
+  let breachDurationS = DEFAULT_BREACH_DURATION_S
+  if (parsed.breach_duration_s !== undefined) {
+    if (
+      !isFiniteNumber(parsed.breach_duration_s) ||
+      !Number.isInteger(parsed.breach_duration_s) ||
+      parsed.breach_duration_s < MIN_BREACH_DURATION_S ||
+      parsed.breach_duration_s > MAX_BREACH_DURATION_S
+    ) {
+      return null
+    }
+    breachDurationS = parsed.breach_duration_s
+  }
+
   return {
     enabled: parsed.enabled,
     start_hour: parsed.start_hour,
     end_hour: parsed.end_hour,
     threshold_db: Math.round(parsed.threshold_db * 10) / 10,
+    breach_duration_s: breachDurationS,
   }
 }
 
@@ -272,6 +290,7 @@ export function mergeAlertRecord(
 export function evaluateRoomAcousticState(
   latest: TelemetryPoint | null,
   thresholdDb: number = DEFAULT_THRESHOLD_DB,
+  breachDurationS: number = DEFAULT_BREACH_DURATION_S,
 ): RoomAcousticEvaluation {
   if (!latest) {
     return {
@@ -298,7 +317,7 @@ export function evaluateRoomAcousticState(
     return {
       state: 'quiet',
       label: 'Quiet',
-      detail: `Brief transient peak (${latest.db_peak.toFixed(1)} dB) ignored unless sustained 3+ seconds.`,
+      detail: `Brief transient peak (${latest.db_peak.toFixed(1)} dB) ignored unless sustained ${breachDurationS}+ second${breachDurationS === 1 ? '' : 's'}.`,
       hasTransientSpike: true,
     }
   }

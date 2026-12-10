@@ -136,8 +136,12 @@ export function QuietHoursHorizonCard({
 
           <div className="flex items-start justify-between gap-4 py-3">
             <dt className="font-medium text-[var(--text-secondary)]">Noise Filter</dt>
-            <dd className="text-right text-[var(--text-muted)]">
-              {roomConfig.threshold_db.toFixed(1)} dB sustained 3+ seconds · 10s cooldown
+            <dd
+              data-testid="noise-filter-summary"
+              className="text-right text-[var(--text-muted)]"
+            >
+              {roomConfig.threshold_db.toFixed(1)} dB sustained {roomConfig.breach_duration_s}+{' '}
+              second{roomConfig.breach_duration_s === 1 ? '' : 's'} · 10s cooldown
             </dd>
           </div>
 

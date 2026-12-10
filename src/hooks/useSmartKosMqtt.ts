@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   DEFAULT_ROOM_ID,
+  MAX_BREACH_DURATION_S,
   MAX_CHART_CAPACITY,
   MAX_THRESHOLD_DB,
+  MIN_BREACH_DURATION_S,
   MIN_THRESHOLD_DB,
   buildRoomTopics,
   createClientId,
@@ -299,6 +301,10 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
           Math.round(
             Math.max(MIN_THRESHOLD_DB, Math.min(MAX_THRESHOLD_DB, config.threshold_db)) * 10,
           ) / 10,
+        breach_duration_s: Math.max(
+          MIN_BREACH_DURATION_S,
+          Math.min(MAX_BREACH_DURATION_S, Math.round(config.breach_duration_s)),
+        ),
       }
 
       saveStoredRoomConfig(roomId, normalized)

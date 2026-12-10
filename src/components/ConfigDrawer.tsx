@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Clock, Send, SlidersHorizontal, X } from 'lucide-react'
 import {
+  MAX_BREACH_DURATION_S,
   MAX_THRESHOLD_DB,
+  MIN_BREACH_DURATION_S,
   MIN_THRESHOLD_DB,
   THRESHOLD_STEP_DB,
 } from '../config/mqttConfig'
@@ -56,7 +58,8 @@ function ConfigDrawerContent({
     prevConfig.enabled !== config.enabled ||
     prevConfig.start_hour !== config.start_hour ||
     prevConfig.end_hour !== config.end_hour ||
-    prevConfig.threshold_db !== config.threshold_db
+    prevConfig.threshold_db !== config.threshold_db ||
+    prevConfig.breach_duration_s !== config.breach_duration_s
   ) {
     setPrevConfig(config)
     setDraft(config)
@@ -96,6 +99,14 @@ function ConfigDrawerContent({
     const clamped = Math.max(MIN_THRESHOLD_DB, Math.min(MAX_THRESHOLD_DB, numeric))
     const rounded = Math.round(clamped * 10) / 10
     updateDraft((prev) => ({ ...prev, threshold_db: rounded }))
+  }
+
+  const handleBreachDurationChange = (rawValue: string) => {
+    const numeric = Number(rawValue)
+    if (!Number.isFinite(numeric)) return
+    const clamped = Math.max(MIN_BREACH_DURATION_S, Math.min(MAX_BREACH_DURATION_S, numeric))
+    const rounded = Math.round(clamped)
+    updateDraft((prev) => ({ ...prev, breach_duration_s: rounded }))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -362,7 +373,57 @@ function ConfigDrawerContent({
               </div>
             </div>
 
-            {/* 4. Retained Payload Preview */}
+            {/* 4. Breach Duration (seconds) Slider + Numeric Input */}
+            <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="config-breach-duration-input"
+                  className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                >
+                  Breach Duration (seconds)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="config-breach-duration-input"
+                    data-testid="config-breach-duration-input"
+                    type="number"
+                    min={MIN_BREACH_DURATION_S}
+                    max={MAX_BREACH_DURATION_S}
+                    step={1}
+                    value={draft.breach_duration_s}
+                    onChange={(e) => handleBreachDurationChange(e.target.value)}
+                    className="font-mono-num w-20 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-1 text-right text-sm font-semibold text-[var(--text-primary)]"
+                  />
+                  <span className="font-mono-num text-xs font-medium text-[var(--text-muted)]">
+                    s
+                  </span>
+                </div>
+              </div>
+
+              <input
+                aria-label="Breach Duration slider"
+                data-testid="config-breach-duration-slider"
+                type="range"
+                min={MIN_BREACH_DURATION_S}
+                max={MAX_BREACH_DURATION_S}
+                step={1}
+                value={draft.breach_duration_s}
+                onChange={(e) => handleBreachDurationChange(e.target.value)}
+                className="w-full cursor-pointer accent-[var(--accent-primary)]"
+              />
+
+              <div className="font-mono-num flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>{MIN_BREACH_DURATION_S} s</span>
+                <span>3 s (Default)</span>
+                <span>{MAX_BREACH_DURATION_S} s</span>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                Noise must stay at or above the threshold for this duration to trigger an alert.
+              </p>
+            </div>
+
+            {/* 5. Retained Payload Preview */}
             <div>
               <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Retained MQTT Payload (QoS 1)

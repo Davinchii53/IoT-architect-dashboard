@@ -1,5 +1,5 @@
 import { Moon } from 'lucide-react'
-import { DEFAULT_THRESHOLD_DB } from '../config/mqttConfig'
+import { DEFAULT_BREACH_DURATION_S, DEFAULT_THRESHOLD_DB } from '../config/mqttConfig'
 import type { AlertRecord, TelemetryPoint } from '../types/mqtt'
 import { evaluateRoomAcousticState, formatDb, formatWibTime } from '../utils/telemetry'
 
@@ -9,6 +9,7 @@ interface AcousticDialCardProps {
   syncedBufferedCount: number
   lastBufferedSyncAt: number | null
   thresholdDb?: number
+  breachDurationS?: number
 }
 
 const DIAL_MIN_DB = 25
@@ -45,8 +46,9 @@ export function AcousticDialCard({
   syncedBufferedCount,
   lastBufferedSyncAt,
   thresholdDb = DEFAULT_THRESHOLD_DB,
+  breachDurationS = DEFAULT_BREACH_DURATION_S,
 }: AcousticDialCardProps) {
-  const evaluation = evaluateRoomAcousticState(latestTelemetry, thresholdDb)
+  const evaluation = evaluateRoomAcousticState(latestTelemetry, thresholdDb, breachDurationS)
   const quietHoursActive = latestTelemetry ? latestTelemetry.quiet_hours : null
 
   const trackPath = describeArc(CENTER, CENTER, RADIUS, START_ANGLE, START_ANGLE + SWEEP_ANGLE)
@@ -251,7 +253,7 @@ export function AcousticDialCard({
             {alerts.length}
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-            3s+ ≥ {thresholdDb.toFixed(1)} dB
+            {breachDurationS}s+ ≥ {thresholdDb.toFixed(1)} dB
           </p>
         </div>
 
