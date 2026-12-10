@@ -1,9 +1,18 @@
-import { DEFAULT_THRESHOLD_DB, MAX_ALERT_HISTORY, MAX_CHART_CAPACITY } from '../config/mqttConfig'
+import {
+  DEFAULT_ROOM_CONFIG,
+  DEFAULT_THRESHOLD_DB,
+  MAX_ALERT_HISTORY,
+  MAX_CHART_CAPACITY,
+  MAX_THRESHOLD_DB,
+  MIN_THRESHOLD_DB,
+  buildConfigStorageKey,
+} from '../config/mqttConfig'
 import type {
   AlertPayload,
   AlertRecord,
   NodeStatusPayload,
   RoomAcousticEvaluation,
+  RoomConfigPayload,
   TelemetryPayload,
   TelemetryPoint,
 } from '../types/mqtt'
@@ -97,6 +106,110 @@ export function parseAlertPayload(raw: string): AlertPayload | null {
     threshold_db: parsed.threshold_db,
     buffered: parsed.buffered,
   }
+}
+
+export function parseConfigPayload(raw: string): RoomConfigPayload | null {
+  const parsed = parseMqttJson(raw)
+  if (!isRecord(parsed)) {
+    return null
+  }
+  if (
+    typeof parsed.enabled !== 'boolean' ||
+    !isFiniteNumber(parsed.start_hour) ||
+    !Number.isInteger(parsed.start_hour) ||
+    parsed.start_hour < 0 ||
+    parsed.start_hour > 23 ||
+    !isFiniteNumber(parsed.end_hour) ||
+    !Number.isInteger(parsed.end_hour) ||
+    parsed.end_hour < 0 ||
+    parsed.end_hour > 23 ||
+    !isFiniteNumber(parsed.threshold_db) ||
+    parsed.threshold_db < MIN_THRESHOLD_DB ||
+    parsed.threshold_db > MAX_THRESHOLD_DB
+  ) {
+    return null
+  }
+  return {
+    enabled: parsed.enabled,
+    start_hour: parsed.start_hour,
+    end_hour: parsed.end_hour,
+    threshold_db: Math.round(parsed.threshold_db * 10) / 10,
+  }
+}
+
+export function loadStoredRoomConfig(roomId: string): RoomConfigPayload {
+  try {
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+      return { ...DEFAULT_ROOM_CONFIG }
+    }
+    const raw = window.localStorage.getItem(buildConfigStorageKey(roomId))
+    if (!raw) {
+      return { ...DEFAULT_ROOM_CONFIG }
+    }
+    return parseConfigPayload(raw) ?? { ...DEFAULT_ROOM_CONFIG }
+  } catch {
+    return { ...DEFAULT_ROOM_CONFIG }
+  }
+}
+
+export function saveStoredRoomConfig(roomId: string, config: RoomConfigPayload): void {
+  try {
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+      return
+    }
+    window.localStorage.setItem(buildConfigStorageKey(roomId), JSON.stringify(config))
+  } catch {
+    // Ignore storage quota / security errors
+  }
+}
+
+export function formatHourLabel(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`
+}
+
+export function is24x7QuietHours(config: RoomConfigPayload): boolean {
+  return config.enabled && config.start_hour === config.end_hour
+}
+
+export function formatQuietWindowSummary(config: RoomConfigPayload): string {
+  if (!config.enabled) {
+    return 'Disabled'
+  }
+  if (config.start_hour === config.end_hour) {
+    return '24/7 (Always On)'
+  }
+  return `${formatHourLabel(config.start_hour)} – ${formatHourLabel(config.end_hour)}`
+}
+
+export function getQuietWindowSegments(
+  config: RoomConfigPayload,
+): Array<{ leftPercent: number; widthPercent: number }> {
+  if (!config.enabled) {
+    return []
+  }
+  if (config.start_hour === config.end_hour) {
+    return [{ leftPercent: 0, widthPercent: 100 }]
+  }
+  if (config.start_hour < config.end_hour) {
+    return [
+      {
+        leftPercent: (config.start_hour / 24) * 100,
+        widthPercent: ((config.end_hour - config.start_hour) / 24) * 100,
+      },
+    ]
+  }
+  const segments: Array<{ leftPercent: number; widthPercent: number }> = []
+  if (config.end_hour > 0) {
+    segments.push({
+      leftPercent: 0,
+      widthPercent: (config.end_hour / 24) * 100,
+    })
+  }
+  segments.push({
+    leftPercent: (config.start_hour / 24) * 100,
+    widthPercent: ((24 - config.start_hour) / 24) * 100,
+  })
+  return segments
 }
 
 /**

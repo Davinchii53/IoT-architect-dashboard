@@ -293,14 +293,14 @@ export function DashboardHeader({
               )}
             </div>
 
-            {/* Topic Config Button */}
+            {/* Quiet Hours Settings Button */}
             <button
               type="button"
               onClick={onOpenConfig}
               className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:min-h-[36px]"
             >
               <Settings2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-              <span>Topic Config</span>
+              <span>Quiet Hours</span>
             </button>
           </div>
         </div>

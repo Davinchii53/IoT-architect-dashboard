@@ -53,15 +53,14 @@ export interface AlertRecord extends AlertPayload {
 }
 
 /**
- * Planned bidirectional config contract for `smartkos/<roomId>/config`.
- * Keeps the MQTT layer ready for dashboard-side threshold and schedule updates.
+ * Bidirectional config contract for `smartkos/<roomId>/config` (retained JSON).
+ * Synchronized between the dashboard (localStorage + UI) and ESP32 NVS flash.
  */
 export interface RoomConfigPayload {
+  enabled: boolean
+  start_hour: number
+  end_hour: number
   threshold_db: number
-  min_duration_s: number
-  cooldown_s: number
-  quiet_hours_start: string
-  quiet_hours_end: string
 }
 
 export type RoomAcousticState = 'quiet' | 'breach' | 'unknown'

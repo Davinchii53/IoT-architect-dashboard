@@ -6,7 +6,6 @@ import { ConfigDrawer } from './components/ConfigDrawer'
 import { DashboardHeader } from './components/DashboardHeader'
 import { NoiseTelemetryChart } from './components/NoiseTelemetryChart'
 import { QuietHoursHorizonCard } from './components/QuietHoursHorizonCard'
-import { DEFAULT_THRESHOLD_DB } from './config/mqttConfig'
 import { useCircadianTheme } from './hooks/useCircadianTheme'
 import { useSmartKosMqtt } from './hooks/useSmartKosMqtt'
 import { formatWibTime } from './utils/telemetry'
@@ -23,13 +22,14 @@ export function App() {
     telemetryHistory,
     latestTelemetry,
     alerts,
-    latestAlert,
     syncedBufferedCount,
     lastBufferedSyncAt,
     totalPacketsReceived,
     lastPacketAt,
     isDemoMode,
     activeDemoScenario,
+    roomConfig,
+    lastConfigSyncAt,
     publishConfig,
     reconnectLive,
     clearHistory,
@@ -48,7 +48,7 @@ export function App() {
 
   const [configOpen, setConfigOpen] = useState(false)
 
-  const activeThresholdDb = latestAlert?.threshold_db ?? DEFAULT_THRESHOLD_DB
+  const activeThresholdDb = roomConfig.threshold_db
   const isCurrentlyBreaching =
     latestTelemetry !== null && latestTelemetry.db_avg >= activeThresholdDb
 
@@ -169,7 +169,7 @@ export function App() {
         {/* Row 2: Breach Journal (7 cols) + Circadian Horizon & Edge Privacy (5 cols) */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-7">
-            <AlertLogPanel alerts={alerts} />
+            <AlertLogPanel alerts={alerts} thresholdDb={activeThresholdDb} />
           </div>
           <div className="min-w-0 lg:col-span-5">
             <QuietHoursHorizonCard
@@ -177,6 +177,7 @@ export function App() {
               clockLabel={clockLabel}
               nextTransitionLabel={nextTransitionLabel}
               dayProgressPercent={dayProgressPercent}
+              roomConfig={roomConfig}
               wildcardTopic={topics.wildcard}
               totalPacketsReceived={totalPacketsReceived}
               lastPacketAt={lastPacketAt}
@@ -191,6 +192,8 @@ export function App() {
       <ConfigDrawer
         open={configOpen}
         configTopic={topics.config}
+        config={roomConfig}
+        lastConfigSyncAt={lastConfigSyncAt}
         brokerState={brokerState}
         isDemoMode={isDemoMode}
         onClose={() => setConfigOpen(false)}

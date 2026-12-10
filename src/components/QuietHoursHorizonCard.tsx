@@ -1,12 +1,18 @@
 import { Settings2, ShieldCheck, Trash2 } from 'lucide-react'
 import type { CircadianTheme } from '../hooks/useCircadianTheme'
-import { formatWibDateTime } from '../utils/telemetry'
+import type { RoomConfigPayload } from '../types/mqtt'
+import {
+  formatQuietWindowSummary,
+  formatWibDateTime,
+  getQuietWindowSegments,
+} from '../utils/telemetry'
 
 interface QuietHoursHorizonCardProps {
   resolvedTheme: CircadianTheme
   clockLabel: string
   nextTransitionLabel: string
   dayProgressPercent: number
+  roomConfig: RoomConfigPayload
   wildcardTopic: string
   totalPacketsReceived: number
   lastPacketAt: number | null
@@ -20,6 +26,7 @@ export function QuietHoursHorizonCard({
   clockLabel,
   nextTransitionLabel,
   dayProgressPercent,
+  roomConfig,
   wildcardTopic,
   totalPacketsReceived,
   lastPacketAt,
@@ -28,6 +35,8 @@ export function QuietHoursHorizonCard({
   onClearHistory,
 }: QuietHoursHorizonCardProps) {
   const clampedProgress = Math.max(1, Math.min(99, dayProgressPercent))
+  const quietSummary = formatQuietWindowSummary(roomConfig)
+  const quietSegments = getQuietWindowSegments(roomConfig)
 
   return (
     <section
@@ -68,17 +77,15 @@ export function QuietHoursHorizonCard({
               style={{ width: '25%' }}
             />
 
-            {/* Quiet Hours Enforcement Overlay (22:00 - 06:00) */}
-            <div
-              title="Quiet Hours Enforcement Window: 22:00 – 06:00"
-              className="absolute bottom-0 left-0 h-1.5 bg-[var(--accent-buffered)] opacity-70"
-              style={{ width: '25%' }}
-            />
-            <div
-              title="Quiet Hours Enforcement Window: 22:00 – 06:00"
-              className="absolute right-0 bottom-0 h-1.5 bg-[var(--accent-buffered)] opacity-70"
-              style={{ width: '8.333%' }}
-            />
+            {/* Dynamic Quiet Hours Enforcement Overlay */}
+            {quietSegments.map((seg, idx) => (
+              <div
+                key={`quiet-seg-${idx}`}
+                title={`Quiet Hours: ${quietSummary}`}
+                className="absolute bottom-0 h-1.5 bg-[var(--accent-buffered)] opacity-75 transition-all duration-300"
+                style={{ left: `${seg.leftPercent}%`, width: `${seg.widthPercent}%` }}
+              />
+            ))}
 
             {/* Live Clock Marker */}
             <div
@@ -100,8 +107,13 @@ export function QuietHoursHorizonCard({
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span>{nextTransitionLabel}</span>
-            <span className="font-mono-num text-[11px] text-[var(--accent-buffered)]">
-              Quiet window: 22:00 – 06:00
+            <span
+              data-testid="quiet-window-summary"
+              className={`font-mono-num text-[11px] ${
+                roomConfig.enabled ? 'text-[var(--accent-buffered)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              Quiet window: {quietSummary}
             </span>
           </div>
         </div>
@@ -125,7 +137,7 @@ export function QuietHoursHorizonCard({
           <div className="flex items-start justify-between gap-4 py-3">
             <dt className="font-medium text-[var(--text-secondary)]">Noise Filter</dt>
             <dd className="text-right text-[var(--text-muted)]">
-              60.0 dB sustained 3+ seconds · 10s cooldown
+              {roomConfig.threshold_db.toFixed(1)} dB sustained 3+ seconds · 10s cooldown
             </dd>
           </div>
 
@@ -154,7 +166,7 @@ export function QuietHoursHorizonCard({
           className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] sm:min-h-[34px]"
         >
           <Settings2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-          Configure Threshold
+          Quiet Hours Settings
         </button>
 
         <button

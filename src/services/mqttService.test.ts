@@ -38,6 +38,7 @@ describe('connectSmartKosMqtt', () => {
     const onStatusMessage = vi.fn()
     const onTelemetryMessage = vi.fn()
     const onAlertMessage = vi.fn()
+    const onConfigMessage = vi.fn()
     const onUnhandledPacket = vi.fn()
 
     const conn = connectSmartKosMqtt({
@@ -50,6 +51,7 @@ describe('connectSmartKosMqtt', () => {
         onStatusMessage,
         onTelemetryMessage,
         onAlertMessage,
+        onConfigMessage,
         onUnhandledPacket,
       },
     })
@@ -102,6 +104,24 @@ describe('connectSmartKosMqtt', () => {
       buffered: true,
     })
 
+    emitter.emitEvent(
+      'message',
+      'smartkos/kos_kamar_01/config',
+      Buffer.from('{"enabled":true,"start_hour":21,"end_hour":5,"threshold_db":55.5}'),
+    )
+    expect(onConfigMessage).toHaveBeenCalledWith({
+      enabled: true,
+      start_hour: 21,
+      end_hour: 5,
+      threshold_db: 55.5,
+    })
+
+    emitter.emitEvent('message', 'smartkos/kos_kamar_01/config', Buffer.from('{"enabled":true}'))
+    expect(onUnhandledPacket).toHaveBeenCalledWith(
+      'smartkos/kos_kamar_01/config',
+      'Invalid /config JSON payload',
+    )
+
     emitter.emitEvent('message', 'smartkos/kos_kamar_01/telemetry', Buffer.from('{bad'))
     expect(onUnhandledPacket).toHaveBeenCalledWith(
       'smartkos/kos_kamar_01/telemetry',
@@ -109,15 +129,19 @@ describe('connectSmartKosMqtt', () => {
     )
 
     await conn.publishConfig({
+      enabled: true,
+      start_hour: 22,
+      end_hour: 6,
       threshold_db: 58.0,
-      min_duration_s: 3,
-      cooldown_s: 10,
-      quiet_hours_start: '22:00',
-      quiet_hours_end: '06:00',
     })
     expect(emitter.publish).toHaveBeenCalledWith(
       'smartkos/kos_kamar_01/config',
-      expect.stringContaining('"threshold_db":58'),
+      JSON.stringify({
+        enabled: true,
+        start_hour: 22,
+        end_hour: 6,
+        threshold_db: 58,
+      }),
       { qos: 1, retain: true },
       expect.any(Function),
     )

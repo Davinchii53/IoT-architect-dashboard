@@ -1,181 +1,433 @@
-import { useState } from 'react'
-import { Send, X } from 'lucide-react'
-import { DEFAULT_CONFIG_DRAFT } from '../config/mqttConfig'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Clock, Send, SlidersHorizontal, X } from 'lucide-react'
+import {
+  MAX_THRESHOLD_DB,
+  MIN_THRESHOLD_DB,
+  THRESHOLD_STEP_DB,
+} from '../config/mqttConfig'
 import type { BrokerConnectionState, RoomConfigPayload } from '../types/mqtt'
+import {
+  formatHourLabel,
+  formatQuietWindowSummary,
+  formatWibTime,
+  is24x7QuietHours,
+} from '../utils/telemetry'
 
 interface ConfigDrawerProps {
   open: boolean
   configTopic: string
+  config: RoomConfigPayload
+  lastConfigSyncAt: number | null
   brokerState: BrokerConnectionState
   isDemoMode: boolean
   onClose: () => void
-  onPublishConfig: (config: RoomConfigPayload) => Promise<void>
+  onPublishConfig: (config: RoomConfigPayload) => Promise<{ syncedToBroker: boolean }>
 }
 
-export function ConfigDrawer({
-  open,
+const HOURS = Array.from({ length: 24 }, (_, idx) => idx)
+
+function getScheduleModeLabel(draft: RoomConfigPayload): string {
+  if (!draft.enabled) return 'Enforcement Disabled'
+  if (draft.start_hour === draft.end_hour) return '24/7 Mode'
+  if (draft.start_hour > draft.end_hour) return 'Overnight Window'
+  return 'Daytime Window'
+}
+
+function ConfigDrawerContent({
   configTopic,
+  config,
+  lastConfigSyncAt,
   brokerState,
   isDemoMode,
   onClose,
   onPublishConfig,
-}: ConfigDrawerProps) {
-  const [draft, setDraft] = useState<RoomConfigPayload>(DEFAULT_CONFIG_DRAFT)
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+}: Omit<ConfigDrawerProps, 'open'>) {
+  const [prevConfig, setPrevConfig] = useState<RoomConfigPayload>(config)
+  const [draft, setDraft] = useState<RoomConfigPayload>(config)
+  const [statusFeedback, setStatusFeedback] = useState<{
+    tone: 'success' | 'info' | 'warning'
+    message: string
+  } | null>(null)
+  const [savedConfirmed, setSavedConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const savedTimerRef = useRef<number | null>(null)
 
-  if (!open) return null
+  if (
+    prevConfig.enabled !== config.enabled ||
+    prevConfig.start_hour !== config.start_hour ||
+    prevConfig.end_hour !== config.end_hour ||
+    prevConfig.threshold_db !== config.threshold_db
+  ) {
+    setPrevConfig(config)
+    setDraft(config)
+  }
 
-  const canPublish = !isDemoMode && brokerState === 'connected' && !submitting
+  const clearSavedTimer = () => {
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current)
+      savedTimerRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => clearSavedTimer()
+  }, [])
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  const updateDraft = (updater: (prev: RoomConfigPayload) => RoomConfigPayload) => {
+    clearSavedTimer()
+    setSavedConfirmed(false)
+    setStatusFeedback(null)
+    setDraft(updater)
+  }
+
+  const handleThresholdChange = (rawValue: string) => {
+    const numeric = Number(rawValue)
+    if (!Number.isFinite(numeric)) return
+    const clamped = Math.max(MIN_THRESHOLD_DB, Math.min(MAX_THRESHOLD_DB, numeric))
+    const rounded = Math.round(clamped * 10) / 10
+    updateDraft((prev) => ({ ...prev, threshold_db: rounded }))
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    clearSavedTimer()
     setSubmitting(true)
-    setStatusMessage(null)
+    setSavedConfirmed(false)
+    setStatusFeedback(null)
+
     try {
-      await onPublishConfig(draft)
-      setStatusMessage(`Published retained JSON config to ${configTopic}.`)
+      const result = await onPublishConfig(draft)
+      if (result.syncedToBroker) {
+        setSavedConfirmed(true)
+        setStatusFeedback({
+          tone: 'success',
+          message: `Saved to localStorage and published retained config to ${configTopic}.`,
+        })
+        savedTimerRef.current = window.setTimeout(() => {
+          setSavedConfirmed(false)
+          savedTimerRef.current = null
+        }, 3000)
+      } else {
+        setStatusFeedback({
+          tone: 'info',
+          message: 'Saved locally (Demo mode — return to live broker to sync to ESP32).',
+        })
+      }
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to publish config.')
+      const reason = err instanceof Error ? err.message : 'Broker unavailable'
+      setStatusFeedback({
+        tone: 'warning',
+        message: `Saved locally — could not publish to broker: ${reason}`,
+      })
     } finally {
       setSubmitting(false)
     }
   }
+
+  const scheduleModeLabel = getScheduleModeLabel(draft)
+  const is24x7 = is24x7QuietHours(draft)
+  const windowSummary = formatQuietWindowSummary(draft)
+  const brokerReady = !isDemoMode && brokerState === 'connected'
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="config-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end backdrop-blur-xs"
       style={{ backgroundColor: 'var(--scrim)' }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose()
+        }
+      }}
     >
-      <div className="w-full max-w-lg rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-xl sm:p-6">
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3.5">
-          <div>
-            <h2
-              id="config-dialog-title"
-              className="font-display text-xl font-normal text-[var(--text-primary)]"
-            >
-              Bidirectional Config Contract
-            </h2>
-            <p className="font-mono-num mt-0.5 text-xs text-[var(--text-muted)]">{configTopic}</p>
+      <div className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-4 sm:px-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal
+                className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              <h2
+                id="config-dialog-title"
+                className="font-display text-xl font-normal text-[var(--text-primary)]"
+              >
+                Quiet Hours Settings
+              </h2>
+            </div>
+            <p className="font-mono-num mt-0.5 truncate text-xs text-[var(--text-muted)]">
+              {configTopic}
+            </p>
           </div>
+
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close config dialog"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)]"
+            aria-label="Close Quiet Hours Settings"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)]"
           >
             <X className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
           </button>
         </div>
 
-        <p className="mt-3.5 rounded-2xl border border-[var(--accent-buffered-border)] bg-[var(--accent-buffered-soft)] p-3.5 text-xs leading-relaxed text-[var(--text-primary)]">
-          The MQTT service layer exposes <span className="font-mono-num">publishConfig()</span>{' '}
-          for future firmware updates supporting remote quiet-hours scheduling and decibel threshold
-          control.
-        </p>
+        {/* Scrollable Form Body */}
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto px-5 py-5 sm:px-6">
+          <div className="flex-1 space-y-5">
+            {/* Sync Status Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    brokerReady ? 'bg-[var(--accent-quiet)]' : 'bg-[var(--accent-peak)]'
+                  }`}
+                />
+                <span className="font-medium text-[var(--text-secondary)]">
+                  {brokerReady
+                    ? 'Broker ready · Retained QoS 1'
+                    : isDemoMode
+                      ? 'Demo mode · Local persistence only'
+                      : 'Broker offline · Will save locally'}
+                </span>
+              </div>
+              {lastConfigSyncAt && (
+                <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                  Synced {formatWibTime(lastConfigSyncAt)}
+                </span>
+              )}
+            </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Threshold (dB)
+            {/* 1. Quiet Hours Enabled Toggle */}
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] p-4">
+              <div>
+                <p id="quiet-hours-toggle-label" className="text-sm font-semibold text-[var(--text-primary)]">
+                  Quiet Hours Enforcement
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Enable scheduled noise alerts and threshold monitoring on the ESP32.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.enabled}
+                aria-labelledby="quiet-hours-toggle-label"
+                data-testid="config-enabled-toggle"
+                onClick={() => updateDraft((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  draft.enabled
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-[var(--bg-surface)] shadow-xs transition-transform ${
+                    draft.enabled ? 'translate-x-6' : 'translate-x-1 bg-[var(--text-muted)]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* 2. Start & End Hour Selectors */}
+            <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Clock className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                  <span>Active Window (WIB)</span>
+                </div>
+                <span
+                  data-testid="config-schedule-mode"
+                  className={`font-mono-num rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    !draft.enabled
+                      ? 'border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)]'
+                      : is24x7
+                        ? 'border-[var(--accent-buffered-border)] bg-[var(--accent-buffered-soft)] text-[var(--accent-buffered)]'
+                        : 'border-[var(--accent-quiet-border)] bg-[var(--accent-quiet-soft)] text-[var(--accent-quiet)]'
+                  }`}
+                >
+                  {scheduleModeLabel} · {windowSummary}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  Start Hour
+                  <select
+                    data-testid="config-start-hour"
+                    value={draft.start_hour}
+                    onChange={(e) =>
+                      updateDraft((prev) => ({
+                        ...prev,
+                        start_hour: Number(e.target.value),
+                      }))
+                    }
+                    className="font-mono-num mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  >
+                    {HOURS.map((hour) => (
+                      <option key={`start-${hour}`} value={hour}>
+                        {formatHourLabel(hour)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  End Hour
+                  <select
+                    data-testid="config-end-hour"
+                    value={draft.end_hour}
+                    onChange={(e) =>
+                      updateDraft((prev) => ({
+                        ...prev,
+                        end_hour: Number(e.target.value),
+                      }))
+                    }
+                    className="font-mono-num mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  >
+                    {HOURS.map((hour) => (
+                      <option key={`end-${hour}`} value={hour}>
+                        {formatHourLabel(hour)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                Tip: Setting <span className="font-medium text-[var(--text-secondary)]">Start = End</span>{' '}
+                (e.g., <span className="font-mono-num">00:00</span> to{' '}
+                <span className="font-mono-num">00:00</span>) enables 24/7 mode. When Start &gt; End
+                (e.g., <span className="font-mono-num">22:00</span> to{' '}
+                <span className="font-mono-num">06:00</span>), quiet hours wrap overnight.
+              </p>
+            </div>
+
+            {/* 3. Noise Threshold (dB) Slider + Numeric Input */}
+            <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="config-threshold-input"
+                  className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                >
+                  Noise Threshold (dB)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="config-threshold-input"
+                    data-testid="config-threshold-input"
+                    type="number"
+                    min={MIN_THRESHOLD_DB}
+                    max={MAX_THRESHOLD_DB}
+                    step={THRESHOLD_STEP_DB}
+                    value={draft.threshold_db}
+                    onChange={(e) => handleThresholdChange(e.target.value)}
+                    className="font-mono-num w-20 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-1 text-right text-sm font-semibold text-[var(--text-primary)]"
+                  />
+                  <span className="font-mono-num text-xs font-medium text-[var(--text-muted)]">
+                    dB
+                  </span>
+                </div>
+              </div>
+
               <input
-                type="number"
-                step="0.5"
-                min="35"
-                max="100"
+                aria-label="Noise Threshold slider"
+                data-testid="config-threshold-slider"
+                type="range"
+                min={MIN_THRESHOLD_DB}
+                max={MAX_THRESHOLD_DB}
+                step={THRESHOLD_STEP_DB}
                 value={draft.threshold_db}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, threshold_db: Number(e.target.value) }))
-                }
-                className="font-mono-num mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                onChange={(e) => handleThresholdChange(e.target.value)}
+                className="w-full cursor-pointer accent-[var(--accent-primary)]"
               />
-            </label>
 
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Min Duration (s)
-              <input
-                type="number"
-                min="1"
-                max="30"
-                value={draft.min_duration_s}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, min_duration_s: Number(e.target.value) }))
-                }
-                className="font-mono-num mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              />
-            </label>
+              <div className="font-mono-num flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>{MIN_THRESHOLD_DB} dB</span>
+                <span>60 dB (Default)</span>
+                <span>{MAX_THRESHOLD_DB} dB</span>
+              </div>
+            </div>
 
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Cooldown (s)
-              <input
-                type="number"
-                min="1"
-                max="120"
-                value={draft.cooldown_s}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, cooldown_s: Number(e.target.value) }))
-                }
-                className="font-mono-num mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              />
-            </label>
+            {/* 4. Retained Payload Preview */}
+            <div>
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Retained MQTT Payload (QoS 1)
+              </p>
+              <pre className="font-mono-num overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] p-3.5 text-[11px] text-[var(--text-primary)]">
+                {JSON.stringify(draft, null, 2)}
+              </pre>
+            </div>
+
+            {statusFeedback && (
+              <p
+                role="status"
+                data-testid="config-status-feedback"
+                className={`rounded-2xl border px-3.5 py-2.5 text-xs font-medium ${
+                  statusFeedback.tone === 'success'
+                    ? 'border-[var(--accent-quiet-border)] bg-[var(--accent-quiet-soft)] text-[var(--accent-quiet)]'
+                    : statusFeedback.tone === 'warning'
+                      ? 'border-[var(--accent-peak-border)] bg-[var(--accent-peak-soft)] text-[var(--accent-peak)]'
+                      : 'border-[var(--accent-buffered-border)] bg-[var(--accent-buffered-soft)] text-[var(--accent-buffered)]'
+                }`}
+              >
+                {statusFeedback.message}
+              </p>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Quiet Hours Start (WIB)
-              <input
-                type="time"
-                value={draft.quiet_hours_start}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, quiet_hours_start: e.target.value }))
-                }
-                className="font-mono-num mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              />
-            </label>
-
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Quiet Hours End (WIB)
-              <input
-                type="time"
-                value={draft.quiet_hours_end}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, quiet_hours_end: e.target.value }))
-                }
-                className="font-mono-num mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              />
-            </label>
-          </div>
-
-          <pre className="font-mono-num overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] p-3.5 text-[11px] text-[var(--text-primary)]">
-            {JSON.stringify(draft, null, 2)}
-          </pre>
-
-          {statusMessage && (
-            <p className="text-xs font-medium text-[var(--accent-buffered)]">{statusMessage}</p>
-          )}
-
-          <div className="flex items-center justify-end gap-2.5 pt-1">
+          {/* Sticky Footer Actions */}
+          <div className="mt-5 flex items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[38px] rounded-full border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)]"
+              className="min-h-[40px] rounded-full border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)]"
             >
               Close
             </button>
             <button
               type="submit"
-              disabled={!canPublish}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-on-primary)] transition-opacity disabled:cursor-not-allowed disabled:opacity-45"
+              data-testid="config-save-button"
+              disabled={submitting}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                savedConfirmed
+                  ? 'bg-[var(--accent-quiet)] text-[var(--bg-surface)]'
+                  : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+              }`}
             >
-              <Send className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-              {submitting ? 'Publishing…' : 'Publish Retained Config'}
+              {savedConfirmed ? (
+                <>
+                  <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  Saved &amp; synced
+                </>
+              ) : (
+                <>
+                  <Send className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                  {submitting ? 'Syncing…' : 'Save & Sync to ESP32'}
+                </>
+              )}
             </button>
           </div>
         </form>
       </div>
     </div>
   )
+}
+
+export function ConfigDrawer({ open, ...rest }: ConfigDrawerProps) {
+  if (!open) return null
+  return <ConfigDrawerContent {...rest} />
 }

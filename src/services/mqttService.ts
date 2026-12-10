@@ -8,13 +8,19 @@ import type {
   RoomTopics,
   TelemetryPayload,
 } from '../types/mqtt'
-import { parseAlertPayload, parseStatusPayload, parseTelemetryPayload } from '../utils/telemetry'
+import {
+  parseAlertPayload,
+  parseConfigPayload,
+  parseStatusPayload,
+  parseTelemetryPayload,
+} from '../utils/telemetry'
 
 export interface SmartKosMqttHandlers {
   onBrokerStateChange: (state: BrokerConnectionState, errorMessage?: string | null) => void
   onStatusMessage: (payload: NodeStatusPayload) => void
   onTelemetryMessage: (payload: TelemetryPayload) => void
   onAlertMessage: (payload: AlertPayload) => void
+  onConfigMessage?: (payload: RoomConfigPayload) => void
   onUnhandledPacket?: (topic: string, reason: string) => void
 }
 
@@ -126,6 +132,16 @@ export function connectSmartKosMqtt({
         handlers.onAlertMessage(parsed)
       } else {
         handlers.onUnhandledPacket?.(topic, 'Invalid /alert JSON payload')
+      }
+      return
+    }
+
+    if (topic === topics.config) {
+      const parsed = parseConfigPayload(raw)
+      if (parsed) {
+        handlers.onConfigMessage?.(parsed)
+      } else {
+        handlers.onUnhandledPacket?.(topic, 'Invalid /config JSON payload')
       }
       return
     }

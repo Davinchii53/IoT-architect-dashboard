@@ -1,14 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_ROOM_CONFIG, buildConfigStorageKey } from '../config/mqttConfig'
 import type { AlertRecord, TelemetryPoint } from '../types/mqtt'
 import {
   evaluateRoomAcousticState,
+  formatHourLabel,
+  formatQuietWindowSummary,
   formatWibDateTime,
   formatWibTime,
+  getQuietWindowSegments,
+  loadStoredRoomConfig,
   mergeAlertRecord,
   mergeTelemetryPoint,
   parseAlertPayload,
+  parseConfigPayload,
   parseStatusPayload,
   parseTelemetryPayload,
+  saveStoredRoomConfig,
 } from './telemetry'
 
 describe('MQTT payload parsers', () => {
@@ -49,6 +56,102 @@ describe('MQTT payload parsers', () => {
       buffered: false,
     })
     expect(parseAlertPayload('{"ts":1764950412,"db_avg":68.5}')).toBeNull()
+  })
+
+  it('parses valid config payloads and rejects invalid hours, thresholds, or types', () => {
+    expect(
+      parseConfigPayload('{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60.0}'),
+    ).toEqual({
+      enabled: true,
+      start_hour: 22,
+      end_hour: 6,
+      threshold_db: 60,
+    })
+
+    expect(
+      parseConfigPayload('{"enabled":false,"start_hour":0,"end_hour":0,"threshold_db":55.55}'),
+    ).toEqual({
+      enabled: false,
+      start_hour: 0,
+      end_hour: 0,
+      threshold_db: 55.6,
+    })
+
+    expect(
+      parseConfigPayload('{"enabled":"yes","start_hour":22,"end_hour":6,"threshold_db":60}'),
+    ).toBeNull()
+    expect(
+      parseConfigPayload('{"enabled":true,"start_hour":24,"end_hour":6,"threshold_db":60}'),
+    ).toBeNull()
+    expect(
+      parseConfigPayload('{"enabled":true,"start_hour":22.5,"end_hour":6,"threshold_db":60}'),
+    ).toBeNull()
+    expect(
+      parseConfigPayload('{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":25}'),
+    ).toBeNull()
+    expect(
+      parseConfigPayload('{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":105}'),
+    ).toBeNull()
+    expect(parseConfigPayload('not-json')).toBeNull()
+  })
+})
+
+describe('Room config storage and quiet window helpers', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('loads default config when empty or corrupt and persists round-trips', () => {
+    expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(DEFAULT_ROOM_CONFIG)
+
+    window.localStorage.setItem(buildConfigStorageKey('kos_kamar_01'), '{corrupt')
+    expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(DEFAULT_ROOM_CONFIG)
+
+    const custom = { enabled: true, start_hour: 0, end_hour: 0, threshold_db: 54.5 }
+    saveStoredRoomConfig('kos_kamar_01', custom)
+    expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(custom)
+  })
+
+  it('formats hours, summaries, and 24-hour horizon segments', () => {
+    expect(formatHourLabel(0)).toBe('00:00')
+    expect(formatHourLabel(22)).toBe('22:00')
+
+    expect(
+      formatQuietWindowSummary({ enabled: true, start_hour: 22, end_hour: 6, threshold_db: 60 }),
+    ).toBe('22:00 – 06:00')
+    expect(
+      formatQuietWindowSummary({ enabled: true, start_hour: 0, end_hour: 0, threshold_db: 60 }),
+    ).toBe('24/7 (Always On)')
+    expect(
+      formatQuietWindowSummary({ enabled: false, start_hour: 22, end_hour: 6, threshold_db: 60 }),
+    ).toBe('Disabled')
+
+    // Overnight 22 -> 6 wraps into [0..25%] and [91.66%..100%]
+    const overnight = getQuietWindowSegments({
+      enabled: true,
+      start_hour: 22,
+      end_hour: 6,
+      threshold_db: 60,
+    })
+    expect(overnight).toHaveLength(2)
+    expect(overnight[0]).toEqual({ leftPercent: 0, widthPercent: 25 })
+    expect(overnight[1].leftPercent).toBeCloseTo((22 / 24) * 100)
+    expect(overnight[1].widthPercent).toBeCloseTo((2 / 24) * 100)
+
+    // Daytime 9 -> 17
+    expect(
+      getQuietWindowSegments({ enabled: true, start_hour: 9, end_hour: 17, threshold_db: 60 }),
+    ).toEqual([{ leftPercent: 37.5, widthPercent: (8 / 24) * 100 }])
+
+    // 24/7 mode
+    expect(
+      getQuietWindowSegments({ enabled: true, start_hour: 0, end_hour: 0, threshold_db: 60 }),
+    ).toEqual([{ leftPercent: 0, widthPercent: 100 }])
+
+    // Disabled
+    expect(
+      getQuietWindowSegments({ enabled: false, start_hour: 22, end_hour: 6, threshold_db: 60 }),
+    ).toEqual([])
   })
 })
 

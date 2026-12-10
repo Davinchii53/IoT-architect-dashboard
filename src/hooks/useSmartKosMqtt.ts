@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   DEFAULT_ROOM_ID,
   MAX_CHART_CAPACITY,
+  MAX_THRESHOLD_DB,
+  MIN_THRESHOLD_DB,
+  buildRoomTopics,
   createClientId,
   resolveBrokerUrl,
 } from '../config/mqttConfig'
@@ -20,8 +23,12 @@ import type {
   TelemetryPayload,
   TelemetryPoint,
 } from '../types/mqtt'
-import { buildRoomTopics } from '../config/mqttConfig'
-import { mergeAlertRecord, mergeTelemetryPoint } from '../utils/telemetry'
+import {
+  loadStoredRoomConfig,
+  mergeAlertRecord,
+  mergeTelemetryPoint,
+  saveStoredRoomConfig,
+} from '../utils/telemetry'
 
 export type DemoScenario = 'ambient' | 'clap-vs-breach' | 'offline-buffer-flush'
 
@@ -176,7 +183,9 @@ export interface UseSmartKosMqttResult {
   lastPacketAt: number | null
   isDemoMode: boolean
   activeDemoScenario: DemoScenario | null
-  publishConfig: (config: RoomConfigPayload) => Promise<void>
+  roomConfig: RoomConfigPayload
+  lastConfigSyncAt: number | null
+  publishConfig: (config: RoomConfigPayload) => Promise<{ syncedToBroker: boolean }>
   reconnectLive: () => void
   clearHistory: () => void
   runDemoScenario: (scenario: DemoScenario) => void
@@ -185,6 +194,16 @@ export interface UseSmartKosMqttResult {
 
 export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMqttResult {
   const [state, dispatch] = useReducer(dashboardReducer, undefined, createInitialState)
+  const [roomConfig, setRoomConfig] = useState<RoomConfigPayload>(() =>
+    loadStoredRoomConfig(roomId),
+  )
+  const [lastConfigSyncAt, setLastConfigSyncAt] = useState<number | null>(null)
+  const roomConfigRef = useRef<RoomConfigPayload>(roomConfig)
+  const initialRoomRef = useRef(roomId)
+
+  useEffect(() => {
+    roomConfigRef.current = roomConfig
+  }, [roomConfig])
 
   const brokerUrl = useMemo(() => resolveBrokerUrl(), [])
   const [clientId, setClientId] = useState<string>(() => createClientId())
@@ -192,6 +211,15 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
   const connectionRef = useRef<SmartKosMqttConnection | null>(null)
   const demoTimersRef = useRef<number[]>([])
   const [sessionEpoch, bumpSessionEpoch] = useReducer((x: number) => x + 1, 0)
+
+  useEffect(() => {
+    if (initialRoomRef.current === roomId) {
+      return
+    }
+    initialRoomRef.current = roomId
+    setRoomConfig(loadStoredRoomConfig(roomId))
+    setLastConfigSyncAt(null)
+  }, [roomId])
 
   const clearDemoTimers = useCallback(() => {
     for (const id of demoTimersRef.current) {
@@ -223,6 +251,11 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
         },
         onAlertMessage: (payload) => {
           dispatch({ type: 'ALERT_MESSAGE', payload, receivedAt: Date.now() })
+        },
+        onConfigMessage: (payload) => {
+          saveStoredRoomConfig(roomId, payload)
+          setRoomConfig(payload)
+          setLastConfigSyncAt(Date.now())
         },
       },
     })
@@ -256,15 +289,33 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
     dispatch({ type: 'CLEAR_LOGS' })
   }, [])
 
-  const publishConfig = useCallback(async (config: RoomConfigPayload) => {
-    if (state.isDemoMode) {
-      return
-    }
-    if (!connectionRef.current) {
-      throw new Error('MQTT connection is not initialized')
-    }
-    await connectionRef.current.publishConfig(config)
-  }, [state.isDemoMode])
+  const publishConfig = useCallback(
+    async (config: RoomConfigPayload): Promise<{ syncedToBroker: boolean }> => {
+      const normalized: RoomConfigPayload = {
+        enabled: Boolean(config.enabled),
+        start_hour: Math.max(0, Math.min(23, Math.round(config.start_hour))),
+        end_hour: Math.max(0, Math.min(23, Math.round(config.end_hour))),
+        threshold_db:
+          Math.round(
+            Math.max(MIN_THRESHOLD_DB, Math.min(MAX_THRESHOLD_DB, config.threshold_db)) * 10,
+          ) / 10,
+      }
+
+      saveStoredRoomConfig(roomId, normalized)
+      setRoomConfig(normalized)
+
+      if (state.isDemoMode) {
+        return { syncedToBroker: false }
+      }
+      if (!connectionRef.current) {
+        throw new Error('Saved locally, but MQTT connection is not initialized')
+      }
+      await connectionRef.current.publishConfig(normalized)
+      setLastConfigSyncAt(Date.now())
+      return { syncedToBroker: true }
+    },
+    [roomId, state.isDemoMode],
+  )
 
   const runDemoScenario = useCallback(
     (scenario: DemoScenario) => {
@@ -352,7 +403,7 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
               db_avg: 68.5,
               db_peak: 74.1,
               duration_s: 4,
-              threshold_db: 60.0,
+              threshold_db: roomConfigRef.current.threshold_db,
               buffered: false,
             },
             receivedAt: Date.now(),
@@ -454,7 +505,7 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
                   db_avg: 66.1,
                   db_peak: 75.2,
                   duration_s: 6,
-                  threshold_db: 60.0,
+                  threshold_db: roomConfigRef.current.threshold_db,
                   buffered: true,
                 },
                 receivedAt: Date.now(),
@@ -491,6 +542,8 @@ export function useSmartKosMqtt(roomId: string = DEFAULT_ROOM_ID): UseSmartKosMq
     lastPacketAt: state.lastPacketAt,
     isDemoMode: state.isDemoMode,
     activeDemoScenario: state.activeDemoScenario,
+    roomConfig,
+    lastConfigSyncAt,
     publishConfig,
     reconnectLive,
     clearHistory,

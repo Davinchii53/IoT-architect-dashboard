@@ -12,7 +12,7 @@ interface AcousticDialCardProps {
 }
 
 const DIAL_MIN_DB = 25
-const DIAL_MAX_DB = 90
+const DIAL_MAX_DB = 100
 const START_ANGLE = 145
 const SWEEP_ANGLE = 250
 const CENTER = 120
@@ -164,7 +164,7 @@ export function AcousticDialCard({
               />
             )}
 
-            {/* 60.0 dB Limit Notch */}
+            {/* Threshold Limit Notch */}
             <line
               x1={tickInner.x}
               y1={tickInner.y}
@@ -181,7 +181,9 @@ export function AcousticDialCard({
               dominantBaseline="middle"
               className="font-mono-num fill-[var(--accent-breach)] text-[10px] font-semibold"
             >
-              {thresholdDb.toFixed(0)} dB
+              {Number.isInteger(thresholdDb)
+                ? `${thresholdDb.toFixed(0)} dB`
+                : `${thresholdDb.toFixed(1)} dB`}
             </text>
           </svg>
 
@@ -248,7 +250,9 @@ export function AcousticDialCard({
           >
             {alerts.length}
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">3s+ ≥ 60 dB</p>
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            3s+ ≥ {thresholdDb.toFixed(1)} dB
+          </p>
         </div>
 
         <div className="min-w-0 pl-3">

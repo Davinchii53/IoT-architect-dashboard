@@ -1,12 +1,14 @@
 import { AlertOctagon, Clock, DatabaseBackup, ShieldCheck } from 'lucide-react'
+import { DEFAULT_THRESHOLD_DB } from '../config/mqttConfig'
 import type { AlertRecord } from '../types/mqtt'
 import { formatWibDateTime } from '../utils/telemetry'
 
 interface AlertLogPanelProps {
   alerts: AlertRecord[]
+  thresholdDb?: number
 }
 
-export function AlertLogPanel({ alerts }: AlertLogPanelProps) {
+export function AlertLogPanel({ alerts, thresholdDb = DEFAULT_THRESHOLD_DB }: AlertLogPanelProps) {
   return (
     <section
       aria-label="Sustained quiet hours breach journal"
@@ -18,7 +20,8 @@ export function AlertLogPanel({ alerts }: AlertLogPanelProps) {
             Breach Journal
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Reverse-chronological sustained events (60.0 dB or higher for 3+ continuous seconds).
+            Reverse-chronological sustained events ({thresholdDb.toFixed(1)} dB or higher for 3+
+            continuous seconds).
           </p>
         </div>
         <span className="font-mono-num shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]">
@@ -38,8 +41,9 @@ export function AlertLogPanel({ alerts }: AlertLogPanelProps) {
           </p>
           <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
             Transient sounds like a cough or single clap are filtered on the ESP32. Only noise
-            remaining at or above <span className="font-mono-num font-semibold">60.0 dB</span> for
-            3+ seconds appears in this log.
+            remaining at or above{' '}
+            <span className="font-mono-num font-semibold">{thresholdDb.toFixed(1)} dB</span> for 3+
+            seconds appears in this log.
           </p>
         </div>
       ) : (

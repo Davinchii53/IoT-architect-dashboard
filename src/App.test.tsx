@@ -5,6 +5,7 @@ import App from './App'
 class MockLiveClient {
   private listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   public connected = false
+  public published: Array<{ topic: string; payload: string; opts: unknown }> = []
 
   on(event: string, listener: (...args: unknown[]) => void) {
     const current = this.listeners.get(event) ?? []
@@ -17,7 +18,8 @@ class MockLiveClient {
     cb?.(null)
   }
 
-  publish(_topic: string, _payload: string, _opts: unknown, cb?: (err?: Error) => void) {
+  publish(topic: string, payload: string, opts: unknown, cb?: (err?: Error) => void) {
+    this.published.push({ topic, payload, opts })
     cb?.()
   }
 
@@ -47,6 +49,7 @@ vi.mock('mqtt', () => ({
 describe('Smart Kos Dashboard integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
   })
 
   it('renders live status, telemetry KPIs, sustained alerts, and buffered packet catch-up', () => {
@@ -148,5 +151,112 @@ describe('Smart Kos Dashboard integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Auto/i }))
     expect(['morning', 'night']).toContain(document.documentElement.dataset.theme)
+  })
+
+  it('hydrates config from localStorage and updates dynamically from retained/live MQTT /config', () => {
+    window.localStorage.setItem(
+      'smartkos_config_kos_kamar_01',
+      JSON.stringify({
+        enabled: true,
+        start_hour: 0,
+        end_hour: 0,
+        threshold_db: 52.5,
+      }),
+    )
+
+    render(<App />)
+
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('24/7 (Always On)')
+
+    act(() => {
+      activeClient.emit('connect')
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/telemetry',
+        JSON.stringify({
+          ts: 1764950400,
+          db_avg: 55.0,
+          db_peak: 58.2,
+          quiet_hours: true,
+          buffered: false,
+        }),
+      )
+    })
+
+    // 55.0 dB breaches the hydrated 52.5 dB threshold
+    expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('52.5 dB')
+    expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Loud / Breach')
+
+    // Incoming retained/live config raises threshold to 65.0 dB and changes schedule to 22:00 - 06:00
+    act(() => {
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/config',
+        JSON.stringify({
+          enabled: true,
+          start_hour: 22,
+          end_hour: 6,
+          threshold_db: 65.0,
+        }),
+      )
+    })
+
+    expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('65.0 dB')
+    expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Quiet')
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:00 – 06:00')
+    expect(JSON.parse(window.localStorage.getItem('smartkos_config_kos_kamar_01') ?? '{}')).toEqual(
+      {
+        enabled: true,
+        start_hour: 22,
+        end_hour: 6,
+        threshold_db: 65,
+      },
+    )
+  })
+
+  it('persists Quiet Hours Settings to localStorage and publishes retained MQTT config on Save', async () => {
+    render(<App />)
+
+    act(() => {
+      activeClient.emit('connect')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quiet Hours' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByTestId('config-start-hour'), { target: { value: '0' } })
+    fireEvent.change(screen.getByTestId('config-end-hour'), { target: { value: '0' } })
+    expect(screen.getByTestId('config-schedule-mode')).toHaveTextContent('24/7 Mode')
+
+    fireEvent.change(screen.getByTestId('config-threshold-input'), { target: { value: '55.5' } })
+    fireEvent.click(screen.getByTestId('config-enabled-toggle'))
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('config-save-button'))
+    })
+
+    expect(activeClient.published).toHaveLength(1)
+    expect(activeClient.published[0]).toEqual({
+      topic: 'smartkos/kos_kamar_01/config',
+      payload: JSON.stringify({
+        enabled: false,
+        start_hour: 0,
+        end_hour: 0,
+        threshold_db: 55.5,
+      }),
+      opts: { qos: 1, retain: true },
+    })
+
+    expect(JSON.parse(window.localStorage.getItem('smartkos_config_kos_kamar_01') ?? '{}')).toEqual(
+      {
+        enabled: false,
+        start_hour: 0,
+        end_hour: 0,
+        threshold_db: 55.5,
+      },
+    )
+
+    expect(screen.getByTestId('config-save-button')).toHaveTextContent('Saved & synced')
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('Disabled')
   })
 })

@@ -68,13 +68,13 @@ export function NoiseTelemetryChart({
   )
 
   const yMaxDb = useMemo(() => {
-    let maxVal = 80
+    let maxVal = Math.max(80, thresholdDb)
     for (const p of visiblePoints) {
       if (p.db_peak > maxVal) maxVal = p.db_peak
       if (p.db_avg > maxVal) maxVal = p.db_avg
     }
     return Math.ceil((maxVal + 5) / 10) * 10
-  }, [visiblePoints])
+  }, [visiblePoints, thresholdDb])
 
   const plotWidth = Math.max(200, containerWidth - MARGIN.left - MARGIN.right)
   const plotHeight = CHART_HEIGHT - MARGIN.top - MARGIN.bottom
@@ -371,8 +371,9 @@ export function NoiseTelemetryChart({
                 )
               })}
 
-              {/* 60.0 dB Quiet-Hours Threshold Reference Line */}
+              {/* Quiet-Hours Threshold Reference Line */}
               <line
+                data-testid="chart-threshold-line"
                 x1={MARGIN.left}
                 x2={MARGIN.left + plotWidth}
                 y1={thresholdY}
@@ -381,7 +382,9 @@ export function NoiseTelemetryChart({
                 strokeWidth="1.5"
                 strokeDasharray="6 4"
               />
-              <g transform={`translate(${MARGIN.left + plotWidth - 78}, ${thresholdY - 18})`}>
+              <g
+                transform={`translate(${MARGIN.left + plotWidth - 78}, ${Math.max(MARGIN.top + 2, thresholdY - 18)})`}
+              >
                 <rect
                   width="76"
                   height="16"
@@ -390,6 +393,7 @@ export function NoiseTelemetryChart({
                   stroke="var(--accent-breach-border)"
                 />
                 <text
+                  data-testid="chart-threshold-label"
                   x="38"
                   y="11"
                   textAnchor="middle"
