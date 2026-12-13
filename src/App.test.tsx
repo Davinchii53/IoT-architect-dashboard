@@ -365,4 +365,32 @@ describe('Smart Kos Dashboard integration', () => {
     expect(screen.getByTestId('config-quiet-end-minute')).toHaveValue('45')
     expect(screen.getByTestId('config-sync-state')).toHaveTextContent('Synced from broker')
   })
+
+  it('logs ESP32 string-ts /alert payloads into the Breach Journal', () => {
+    render(<App />)
+
+    act(() => {
+      activeClient.emit('connect')
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/alert',
+        JSON.stringify({
+          room: 'kos_kamar_01',
+          ts: '2026-12-13 23:30:15',
+          db_avg: 71.2,
+          db_peak: 78.4,
+          threshold_db: 65,
+          duration_s: 5,
+          buffered: false,
+        }),
+      )
+    })
+
+    expect(screen.getByTestId('kpi-alert-count')).toHaveTextContent('1')
+    const alertItem = screen.getByTestId('alert-log-item')
+    expect(alertItem).toHaveTextContent('13 Dec, 23:30:15 WIB')
+    expect(alertItem).toHaveTextContent('71.2 dB')
+    expect(alertItem).toHaveTextContent('78.4 dB')
+    expect(alertItem).toHaveTextContent('5s')
+  })
 })

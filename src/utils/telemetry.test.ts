@@ -58,9 +58,15 @@ describe('MQTT payload parsers', () => {
       time: '22:35',
       buffered: false,
     })
+
+    const wibTelemetry = parseTelemetryPayload(
+      '{"room":"kos_kamar_01","db":43.2,"enabled":true,"quiet_active":true,"quiet_start":"22:30","quiet_end":"06:15","threshold_db":65,"breach_duration_s":5,"time":"2026-12-13 23:30:15"}',
+    )
+    expect(wibTelemetry).not.toBeNull()
+    expect(formatWibDateTime(wibTelemetry!.ts)).toBe('13 Dec, 23:30:15 WIB')
   })
 
-  it('parses valid alert payloads and rejects malformed payloads', () => {
+  it('parses valid alert payloads including ESP32 WIB string timestamps and rejects malformed payloads', () => {
     const valid = parseAlertPayload(
       '{"ts":1764950412,"db_avg":68.5,"db_peak":74.1,"duration_s":4,"threshold_db":60.0,"buffered":false}',
     )
@@ -72,7 +78,31 @@ describe('MQTT payload parsers', () => {
       threshold_db: 60.0,
       buffered: false,
     })
+
+    const esp32StringTsAlert = parseAlertPayload(
+      '{"room":"kos_kamar_01","ts":"2026-12-13 23:30:15","db_avg":71.2,"db_peak":78.4,"threshold_db":65,"duration_s":5,"buffered":false}',
+    )
+    expect(esp32StringTsAlert).toMatchObject({
+      db_avg: 71.2,
+      db_peak: 78.4,
+      threshold_db: 65,
+      duration_s: 5,
+      buffered: false,
+    })
+    expect(formatWibDateTime(esp32StringTsAlert!.ts)).toBe('13 Dec, 23:30:15 WIB')
+
+    const unsyncedAlert = parseAlertPayload(
+      '{"room":"kos_kamar_01","ts":"unsynced","db_avg":71.2,"db_peak":78.4,"threshold_db":65,"duration_s":5,"buffered":false}',
+    )
+    expect(unsyncedAlert).not.toBeNull()
+    expect(typeof unsyncedAlert!.ts).toBe('number')
+
     expect(parseAlertPayload('{"ts":1764950412,"db_avg":68.5}')).toBeNull()
+    expect(
+      parseAlertPayload(
+        '{"ts":"not-a-date","db_avg":71.2,"db_peak":78.4,"threshold_db":65,"duration_s":5,"buffered":false}',
+      ),
+    ).toBeNull()
   })
 
   it('parses canonical, legacy, and partial config payloads and rejects empty/corrupt JSON', () => {

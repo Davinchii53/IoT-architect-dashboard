@@ -73,28 +73,53 @@ export function parseStatusPayload(raw: string): NodeStatusPayload | null {
   return ip !== undefined ? { online: parsed.online, ip } : { online: parsed.online }
 }
 
+export function parseTimestampSeconds(value: unknown): number | null {
+  if (isFiniteNumber(value)) {
+    return value
+  }
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  const trimmed = value.trim()
+  if (trimmed.length === 0) {
+    return null
+  }
+
+  const wibMatch = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(trimmed)
+  if (wibMatch) {
+    const [, y, mo, d, h, mi, s] = wibMatch
+    const ms = Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}+07:00`)
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    const ms = Date.parse(trimmed)
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null
+  }
+
+  if (
+    trimmed.toLowerCase() === 'unsynced' ||
+    /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(trimmed)
+  ) {
+    return Math.floor(Date.now() / 1000)
+  }
+
+  return null
+}
+
 export function parseTelemetryPayload(raw: string): TelemetryPayload | null {
   const parsed = parseMqttJson(raw)
   if (!isRecord(parsed)) {
     return null
   }
 
-  // Timestamp: prefer `ts`, fall back to numeric or ISO `time`
-  let ts: number | null = null
-  if (parsed.ts !== undefined) {
-    if (!isFiniteNumber(parsed.ts)) return null
-    ts = parsed.ts
-  } else if (isFiniteNumber(parsed.time)) {
-    ts = parsed.time
-  } else if (typeof parsed.time === 'string' && parsed.time.trim().length > 0) {
-    const trimmedTime = parsed.time.trim()
-    if (/^\d{4}-\d{2}-\d{2}/.test(trimmedTime)) {
-      const parsedDate = Date.parse(trimmedTime)
-      ts = Number.isFinite(parsedDate) ? Math.floor(parsedDate / 1000) : Math.floor(Date.now() / 1000)
-    } else {
-      ts = Math.floor(Date.now() / 1000)
-    }
-  } else {
+  // Timestamp: prefer `ts`, fall back to numeric or WIB/ISO `time`
+  const ts =
+    parsed.ts !== undefined
+      ? parseTimestampSeconds(parsed.ts)
+      : parseTimestampSeconds(parsed.time)
+  if (ts === null) {
     return null
   }
 
@@ -180,23 +205,44 @@ export function parseAlertPayload(raw: string): AlertPayload | null {
   if (!isRecord(parsed)) {
     return null
   }
+
+  const ts = parseTimestampSeconds(parsed.ts !== undefined ? parsed.ts : parsed.time)
+  if (ts === null) {
+    return null
+  }
+
+  const dbAvg = isFiniteNumber(parsed.db_avg)
+    ? parsed.db_avg
+    : isFiniteNumber(parsed.db)
+      ? parsed.db
+      : null
+  const dbPeak = isFiniteNumber(parsed.db_peak) ? parsed.db_peak : dbAvg
+  const durationS = isFiniteNumber(parsed.duration_s)
+    ? parsed.duration_s
+    : isFiniteNumber(parsed.breach_duration_s)
+      ? parsed.breach_duration_s
+      : null
+
   if (
-    !isFiniteNumber(parsed.ts) ||
-    !isFiniteNumber(parsed.db_avg) ||
-    !isFiniteNumber(parsed.db_peak) ||
-    !isFiniteNumber(parsed.duration_s) ||
-    !isFiniteNumber(parsed.threshold_db) ||
-    typeof parsed.buffered !== 'boolean'
+    dbAvg === null ||
+    dbPeak === null ||
+    durationS === null ||
+    !isFiniteNumber(parsed.threshold_db)
   ) {
     return null
   }
+
+  if (parsed.buffered !== undefined && typeof parsed.buffered !== 'boolean') {
+    return null
+  }
+
   return {
-    ts: parsed.ts,
-    db_avg: parsed.db_avg,
-    db_peak: parsed.db_peak,
-    duration_s: parsed.duration_s,
+    ts,
+    db_avg: dbAvg,
+    db_peak: dbPeak,
+    duration_s: durationS,
     threshold_db: parsed.threshold_db,
-    buffered: parsed.buffered,
+    buffered: parsed.buffered ?? false,
   }
 }
 
