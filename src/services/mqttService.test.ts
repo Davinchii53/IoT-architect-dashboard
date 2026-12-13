@@ -108,18 +108,18 @@ describe('connectSmartKosMqtt', () => {
       'message',
       'smartkos/kos_kamar_01/config',
       Buffer.from(
-        '{"enabled":true,"start_hour":21,"end_hour":5,"threshold_db":55.5,"breach_duration_s":7}',
+        '{"enabled":true,"quiet_start":"21:15","quiet_end":"05:45","threshold_db":55.5,"breach_duration_s":7}',
       ),
     )
     expect(onConfigMessage).toHaveBeenCalledWith({
       enabled: true,
-      start_hour: 21,
-      end_hour: 5,
+      quiet_start: '21:15',
+      quiet_end: '05:45',
       threshold_db: 55.5,
       breach_duration_s: 7,
     })
 
-    emitter.emitEvent('message', 'smartkos/kos_kamar_01/config', Buffer.from('{"enabled":true}'))
+    emitter.emitEvent('message', 'smartkos/kos_kamar_01/config', Buffer.from('{}'))
     expect(onUnhandledPacket).toHaveBeenCalledWith(
       'smartkos/kos_kamar_01/config',
       'Invalid /config JSON payload',
@@ -133,8 +133,8 @@ describe('connectSmartKosMqtt', () => {
 
     await conn.publishConfig({
       enabled: true,
-      start_hour: 22,
-      end_hour: 6,
+      quiet_start: '22:30',
+      quiet_end: '06:15',
       threshold_db: 58.0,
       breach_duration_s: 5,
     })
@@ -142,8 +142,8 @@ describe('connectSmartKosMqtt', () => {
       'smartkos/kos_kamar_01/config',
       JSON.stringify({
         enabled: true,
-        start_hour: 22,
-        end_hour: 6,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
         threshold_db: 58,
         breach_duration_s: 5,
       }),

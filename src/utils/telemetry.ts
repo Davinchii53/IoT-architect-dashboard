@@ -15,10 +15,20 @@ import type {
   AlertRecord,
   NodeStatusPayload,
   RoomAcousticEvaluation,
-  RoomConfigPayload,
+  RoomConfig,
   TelemetryPayload,
   TelemetryPoint,
 } from '../types/mqtt'
+import {
+  hasValidConfigField,
+  isValidHHMM,
+  normalizeTime,
+  parseConfigPayload,
+  timeToMinutes,
+  toCanonicalRoomConfig,
+} from './quietHours'
+
+export { parseConfigPayload }
 
 const wibTimeFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Jakarta',
@@ -68,22 +78,101 @@ export function parseTelemetryPayload(raw: string): TelemetryPayload | null {
   if (!isRecord(parsed)) {
     return null
   }
-  if (
-    !isFiniteNumber(parsed.ts) ||
-    !isFiniteNumber(parsed.db_avg) ||
-    !isFiniteNumber(parsed.db_peak) ||
-    typeof parsed.quiet_hours !== 'boolean' ||
-    typeof parsed.buffered !== 'boolean'
-  ) {
+
+  // Timestamp: prefer `ts`, fall back to numeric or ISO `time`
+  let ts: number | null = null
+  if (parsed.ts !== undefined) {
+    if (!isFiniteNumber(parsed.ts)) return null
+    ts = parsed.ts
+  } else if (isFiniteNumber(parsed.time)) {
+    ts = parsed.time
+  } else if (typeof parsed.time === 'string' && parsed.time.trim().length > 0) {
+    const trimmedTime = parsed.time.trim()
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmedTime)) {
+      const parsedDate = Date.parse(trimmedTime)
+      ts = Number.isFinite(parsedDate) ? Math.floor(parsedDate / 1000) : Math.floor(Date.now() / 1000)
+    } else {
+      ts = Math.floor(Date.now() / 1000)
+    }
+  } else {
     return null
   }
-  return {
-    ts: parsed.ts,
-    db_avg: parsed.db_avg,
-    db_peak: parsed.db_peak,
-    quiet_hours: parsed.quiet_hours,
-    buffered: parsed.buffered,
+
+  // Decibels: prefer `db_avg`/`db_peak`, fall back to `db`
+  let dbAvg: number
+  let dbPeak: number
+  if (isFiniteNumber(parsed.db_avg) && isFiniteNumber(parsed.db_peak)) {
+    dbAvg = parsed.db_avg
+    dbPeak = parsed.db_peak
+  } else if (isFiniteNumber(parsed.db)) {
+    dbAvg = parsed.db
+    dbPeak = isFiniteNumber(parsed.db_peak) ? parsed.db_peak : parsed.db
+  } else {
+    return null
   }
+
+  // Quiet flag: support `quiet_hours` and/or `quiet_active`
+  let quietHours: boolean
+  if (parsed.quiet_active !== undefined) {
+    if (typeof parsed.quiet_active !== 'boolean') return null
+    if (parsed.quiet_hours !== undefined && typeof parsed.quiet_hours !== 'boolean') return null
+    quietHours = typeof parsed.quiet_hours === 'boolean' ? parsed.quiet_hours : parsed.quiet_active
+  } else if (typeof parsed.quiet_hours === 'boolean') {
+    quietHours = parsed.quiet_hours
+  } else {
+    return null
+  }
+
+  // Buffered flag: required for legacy 5-field packets, defaults to false when new ESP32 fields are present
+  let buffered: boolean
+  if (parsed.buffered !== undefined) {
+    if (typeof parsed.buffered !== 'boolean') return null
+    buffered = parsed.buffered
+  } else if (
+    parsed.db !== undefined ||
+    parsed.quiet_active !== undefined ||
+    parsed.time !== undefined
+  ) {
+    buffered = false
+  } else {
+    return null
+  }
+
+  const result: TelemetryPayload = {
+    ts,
+    db_avg: dbAvg,
+    db_peak: dbPeak,
+    quiet_hours: quietHours,
+    buffered,
+  }
+
+  if (isFiniteNumber(parsed.db)) result.db = parsed.db
+  if (typeof parsed.time === 'string') result.time = parsed.time
+  if (typeof parsed.quiet_active === 'boolean') result.quiet_active = parsed.quiet_active
+  if (typeof parsed.quiet_start === 'string' && isValidHHMM(parsed.quiet_start.trim())) {
+    result.quiet_start = parsed.quiet_start.trim()
+  }
+  if (typeof parsed.quiet_end === 'string' && isValidHHMM(parsed.quiet_end.trim())) {
+    result.quiet_end = parsed.quiet_end.trim()
+  }
+  if (typeof parsed.enabled === 'boolean') result.enabled = parsed.enabled
+  if (
+    isFiniteNumber(parsed.threshold_db) &&
+    parsed.threshold_db >= MIN_THRESHOLD_DB &&
+    parsed.threshold_db <= MAX_THRESHOLD_DB
+  ) {
+    result.threshold_db = Math.round(parsed.threshold_db * 10) / 10
+  }
+  if (
+    isFiniteNumber(parsed.breach_duration_s) &&
+    Number.isInteger(parsed.breach_duration_s) &&
+    parsed.breach_duration_s >= MIN_BREACH_DURATION_S &&
+    parsed.breach_duration_s <= MAX_BREACH_DURATION_S
+  ) {
+    result.breach_duration_s = parsed.breach_duration_s
+  }
+
+  return result
 }
 
 export function parseAlertPayload(raw: string): AlertPayload | null {
@@ -111,51 +200,18 @@ export function parseAlertPayload(raw: string): AlertPayload | null {
   }
 }
 
-export function parseConfigPayload(raw: string): RoomConfigPayload | null {
+export function parseConfigMessageJson(
+  raw: string,
+  prev: RoomConfig = DEFAULT_ROOM_CONFIG,
+): RoomConfig | null {
   const parsed = parseMqttJson(raw)
-  if (!isRecord(parsed)) {
+  if (!isRecord(parsed) || !hasValidConfigField(parsed)) {
     return null
   }
-  if (
-    typeof parsed.enabled !== 'boolean' ||
-    !isFiniteNumber(parsed.start_hour) ||
-    !Number.isInteger(parsed.start_hour) ||
-    parsed.start_hour < 0 ||
-    parsed.start_hour > 23 ||
-    !isFiniteNumber(parsed.end_hour) ||
-    !Number.isInteger(parsed.end_hour) ||
-    parsed.end_hour < 0 ||
-    parsed.end_hour > 23 ||
-    !isFiniteNumber(parsed.threshold_db) ||
-    parsed.threshold_db < MIN_THRESHOLD_DB ||
-    parsed.threshold_db > MAX_THRESHOLD_DB
-  ) {
-    return null
-  }
-
-  let breachDurationS = DEFAULT_BREACH_DURATION_S
-  if (parsed.breach_duration_s !== undefined) {
-    if (
-      !isFiniteNumber(parsed.breach_duration_s) ||
-      !Number.isInteger(parsed.breach_duration_s) ||
-      parsed.breach_duration_s < MIN_BREACH_DURATION_S ||
-      parsed.breach_duration_s > MAX_BREACH_DURATION_S
-    ) {
-      return null
-    }
-    breachDurationS = parsed.breach_duration_s
-  }
-
-  return {
-    enabled: parsed.enabled,
-    start_hour: parsed.start_hour,
-    end_hour: parsed.end_hour,
-    threshold_db: Math.round(parsed.threshold_db * 10) / 10,
-    breach_duration_s: breachDurationS,
-  }
+  return parseConfigPayload(parsed, prev)
 }
 
-export function loadStoredRoomConfig(roomId: string): RoomConfigPayload {
+export function loadStoredRoomConfig(roomId: string): RoomConfig {
   try {
     if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
       return { ...DEFAULT_ROOM_CONFIG }
@@ -164,68 +220,78 @@ export function loadStoredRoomConfig(roomId: string): RoomConfigPayload {
     if (!raw) {
       return { ...DEFAULT_ROOM_CONFIG }
     }
-    return parseConfigPayload(raw) ?? { ...DEFAULT_ROOM_CONFIG }
+    const parsed = parseMqttJson(raw)
+    if (!isRecord(parsed)) {
+      return { ...DEFAULT_ROOM_CONFIG }
+    }
+    const migrated = parseConfigPayload(parsed, DEFAULT_ROOM_CONFIG)
+    if (
+      'start_hour' in parsed ||
+      'end_hour' in parsed ||
+      !isValidHHMM(String(parsed.quiet_start ?? '')) ||
+      !isValidHHMM(String(parsed.quiet_end ?? ''))
+    ) {
+      saveStoredRoomConfig(roomId, migrated)
+    }
+    return migrated
   } catch {
     return { ...DEFAULT_ROOM_CONFIG }
   }
 }
 
-export function saveStoredRoomConfig(roomId: string, config: RoomConfigPayload): void {
+export function saveStoredRoomConfig(roomId: string, config: RoomConfig): void {
   try {
     if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
       return
     }
-    window.localStorage.setItem(buildConfigStorageKey(roomId), JSON.stringify(config))
+    const canonical = toCanonicalRoomConfig(config)
+    window.localStorage.setItem(buildConfigStorageKey(roomId), JSON.stringify(canonical))
   } catch {
     // Ignore storage quota / security errors
   }
 }
 
-export function formatHourLabel(hour: number): string {
-  return `${String(hour).padStart(2, '0')}:00`
-}
-
-export function is24x7QuietHours(config: RoomConfigPayload): boolean {
-  return config.enabled && config.start_hour === config.end_hour
-}
-
-export function formatQuietWindowSummary(config: RoomConfigPayload): string {
+export function formatQuietWindowSummary(config: RoomConfig): string {
   if (!config.enabled) {
     return 'Disabled'
   }
-  if (config.start_hour === config.end_hour) {
-    return '24/7 (Always On)'
+  const start = normalizeTime(config.quiet_start, DEFAULT_ROOM_CONFIG.quiet_start)
+  const end = normalizeTime(config.quiet_end, DEFAULT_ROOM_CONFIG.quiet_end)
+  if (start === end) {
+    return `${start} – ${end} (Window disabled)`
   }
-  return `${formatHourLabel(config.start_hour)} – ${formatHourLabel(config.end_hour)}`
+  return `${start} – ${end}`
 }
 
 export function getQuietWindowSegments(
-  config: RoomConfigPayload,
+  config: RoomConfig,
 ): Array<{ leftPercent: number; widthPercent: number }> {
   if (!config.enabled) {
     return []
   }
-  if (config.start_hour === config.end_hour) {
-    return [{ leftPercent: 0, widthPercent: 100 }]
+  const startMin = timeToMinutes(config.quiet_start, DEFAULT_ROOM_CONFIG.quiet_start)
+  const endMin = timeToMinutes(config.quiet_end, DEFAULT_ROOM_CONFIG.quiet_end)
+  if (startMin === endMin) {
+    return []
   }
-  if (config.start_hour < config.end_hour) {
+  if (startMin < endMin) {
     return [
       {
-        leftPercent: (config.start_hour / 24) * 100,
-        widthPercent: ((config.end_hour - config.start_hour) / 24) * 100,
+        leftPercent: (startMin / 1440) * 100,
+        widthPercent: ((endMin - startMin) / 1440) * 100,
       },
     ]
   }
   const segments: Array<{ leftPercent: number; widthPercent: number }> = []
-  if (config.end_hour > 0) {
+  if (endMin > 0) {
     segments.push({
       leftPercent: 0,
-      widthPercent: (config.end_hour / 24) * 100,
+      widthPercent: (endMin / 1440) * 100,
     })
   }
   segments.push({
-    leftPercent: (config.start_hour / 24) * 100,
-    widthPercent: ((24 - config.start_hour) / 24) * 100,
+    leftPercent: (startMin / 1440) * 100,
+    widthPercent: ((1440 - startMin) / 1440) * 100,
   })
   return segments
 }

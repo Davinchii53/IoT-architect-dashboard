@@ -156,6 +156,7 @@ export function App() {
               lastBufferedSyncAt={lastBufferedSyncAt}
               thresholdDb={activeThresholdDb}
               breachDurationS={roomConfig.breach_duration_s}
+              roomConfig={roomConfig}
             />
           </div>
           <div className="min-w-0 lg:col-span-7">
@@ -183,6 +184,7 @@ export function App() {
               nextTransitionLabel={nextTransitionLabel}
               dayProgressPercent={dayProgressPercent}
               roomConfig={roomConfig}
+              lastConfigSyncAt={lastConfigSyncAt}
               wildcardTopic={topics.wildcard}
               totalPacketsReceived={totalPacketsReceived}
               lastPacketAt={lastPacketAt}

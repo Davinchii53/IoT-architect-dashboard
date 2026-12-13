@@ -578,7 +578,7 @@ export function NoiseTelemetryChart({
                   </span>
                   <span className="text-[var(--text-muted)]">quiet_hours:</span>
                   <span className="font-semibold text-[var(--text-primary)]">
-                    {hoveredPoint.quiet_hours ? 'active' : 'inactive'}
+                    {(hoveredPoint.quiet_active ?? hoveredPoint.quiet_hours) ? 'active' : 'inactive'}
                   </span>
                 </div>
               </div>

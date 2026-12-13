@@ -153,7 +153,7 @@ describe('Smart Kos Dashboard integration', () => {
     expect(['morning', 'night']).toContain(document.documentElement.dataset.theme)
   })
 
-  it('hydrates config from localStorage and updates dynamically from retained/live MQTT /config', () => {
+  it('hydrates legacy localStorage cleanly and updates live from retained/external MQTT /config without echo', () => {
     window.localStorage.setItem(
       'smartkos_config_kos_kamar_01',
       JSON.stringify({
@@ -167,7 +167,9 @@ describe('Smart Kos Dashboard integration', () => {
 
     render(<App />)
 
-    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('24/7 (Always On)')
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent(
+      '00:00 – 00:00 (Window disabled)',
+    )
     expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
       '52.5 dB sustained 6+ seconds',
     )
@@ -191,40 +193,56 @@ describe('Smart Kos Dashboard integration', () => {
     expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('52.5 dB')
     expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Loud / Breach')
 
-    // Incoming retained/live config raises threshold to 65.0 dB, sets breach_duration_s to 10, and changes schedule to 22:00 - 06:00
+    // Incoming retained/live config raises threshold to 65.0 dB, sets breach_duration_s to 5, and changes schedule to 22:30 - 06:15
     act(() => {
       activeClient.emit(
         'message',
         'smartkos/kos_kamar_01/config',
         JSON.stringify({
           enabled: true,
-          start_hour: 22,
-          end_hour: 6,
+          quiet_start: '22:30',
+          quiet_end: '06:15',
           threshold_db: 65.0,
-          breach_duration_s: 10,
+          breach_duration_s: 5,
         }),
       )
     })
 
     expect(screen.getByTestId('chart-threshold-label')).toHaveTextContent('65.0 dB')
     expect(screen.getByTestId('kpi-room-state')).toHaveTextContent('Quiet')
-    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:00 – 06:00')
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:30 – 06:15')
+    expect(screen.getByTestId('horizon-config-synced-badge')).toHaveTextContent(
+      'Synced from broker',
+    )
     expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
-      '65.0 dB sustained 10+ seconds',
+      '65.0 dB sustained 5+ seconds',
     )
     expect(JSON.parse(window.localStorage.getItem('smartkos_config_kos_kamar_01') ?? '{}')).toEqual(
       {
         enabled: true,
-        start_hour: 22,
-        end_hour: 6,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
         threshold_db: 65,
-        breach_duration_s: 10,
+        breach_duration_s: 5,
       },
     )
+
+    // Partial update from external MQTTX / Telegram bot
+    act(() => {
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/config',
+        JSON.stringify({ quiet_end: '06:45' }),
+      )
+    })
+
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:30 – 06:45')
+    // No echo publish back to broker
+    expect(activeClient.published).toHaveLength(0)
   })
 
-  it('persists Quiet Hours Settings to localStorage and publishes retained MQTT config on Save', async () => {
-    render(<App />)
+  it('persists 22:30 to 06:15 Quiet Hours Settings to localStorage and publishes canonical JSON with retain: true', async () => {
+    const { unmount } = render(<App />)
 
     act(() => {
       activeClient.emit('connect')
@@ -233,15 +251,32 @@ describe('Smart Kos Dashboard integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quiet Hours' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByTestId('config-start-hour'), { target: { value: '0' } })
-    fireEvent.change(screen.getByTestId('config-end-hour'), { target: { value: '0' } })
-    expect(screen.getByTestId('config-schedule-mode')).toHaveTextContent('24/7 Mode')
+    // Check matching start/end warning badge
+    fireEvent.change(screen.getByTestId('config-quiet-start-hour'), { target: { value: '14' } })
+    fireEvent.change(screen.getByTestId('config-quiet-start-minute'), { target: { value: '5' } })
+    fireEvent.change(screen.getByTestId('config-quiet-end-hour'), { target: { value: '14' } })
+    fireEvent.change(screen.getByTestId('config-quiet-end-minute'), { target: { value: '5' } })
+    expect(screen.getByTestId('config-schedule-badge')).toHaveTextContent('Quiet window disabled')
 
-    fireEvent.change(screen.getByTestId('config-threshold-input'), { target: { value: '55.5' } })
+    // Check same-day badge
+    fireEvent.change(screen.getByTestId('config-quiet-end-minute'), { target: { value: '10' } })
+    expect(screen.getByTestId('config-schedule-badge')).toHaveTextContent(
+      'Same-day window: 14:05 – 14:10 today',
+    )
+
+    // Set canonical 22:30 -> 06:15 overnight window
+    fireEvent.change(screen.getByTestId('config-quiet-start-hour'), { target: { value: '22' } })
+    fireEvent.change(screen.getByTestId('config-quiet-start-minute'), { target: { value: '30' } })
+    fireEvent.change(screen.getByTestId('config-quiet-end-hour'), { target: { value: '6' } })
+    fireEvent.change(screen.getByTestId('config-quiet-end-minute'), { target: { value: '15' } })
+    expect(screen.getByTestId('config-schedule-badge')).toHaveTextContent(
+      'Overnight window: 22:30 – 06:15 next day',
+    )
+
+    fireEvent.change(screen.getByTestId('config-threshold-input'), { target: { value: '65' } })
     fireEvent.change(screen.getByTestId('config-breach-duration-input'), {
-      target: { value: '12' },
+      target: { value: '5' },
     })
-    fireEvent.click(screen.getByTestId('config-enabled-toggle'))
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('config-save-button'))
@@ -251,29 +286,83 @@ describe('Smart Kos Dashboard integration', () => {
     expect(activeClient.published[0]).toEqual({
       topic: 'smartkos/kos_kamar_01/config',
       payload: JSON.stringify({
-        enabled: false,
-        start_hour: 0,
-        end_hour: 0,
-        threshold_db: 55.5,
-        breach_duration_s: 12,
+        enabled: true,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
+        threshold_db: 65,
+        breach_duration_s: 5,
       }),
       opts: { qos: 1, retain: true },
     })
 
     expect(JSON.parse(window.localStorage.getItem('smartkos_config_kos_kamar_01') ?? '{}')).toEqual(
       {
-        enabled: false,
-        start_hour: 0,
-        end_hour: 0,
-        threshold_db: 55.5,
-        breach_duration_s: 12,
+        enabled: true,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
+        threshold_db: 65,
+        breach_duration_s: 5,
       },
     )
 
     expect(screen.getByTestId('config-save-button')).toHaveTextContent('Saved & synced')
-    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('Disabled')
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:30 – 06:15')
+
+    // Simulate hard refresh: unmount and re-mount from persisted localStorage
+    unmount()
+    render(<App />)
+    expect(screen.getByTestId('quiet-window-summary')).toHaveTextContent('22:30 – 06:15')
     expect(screen.getByTestId('noise-filter-summary')).toHaveTextContent(
-      '55.5 dB sustained 12+ seconds',
+      '65.0 dB sustained 5+ seconds',
     )
+  })
+
+  it('protects unsaved edits with isDirty from incoming /config and /telemetry and resets on Cancel', () => {
+    render(<App />)
+
+    act(() => {
+      activeClient.emit('connect')
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/config',
+        JSON.stringify({
+          enabled: true,
+          quiet_start: '22:00',
+          quiet_end: '06:00',
+          threshold_db: 60,
+          breach_duration_s: 3,
+        }),
+      )
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quiet Hours' }))
+    expect(screen.getByTestId('config-sync-state')).toHaveTextContent('Synced from broker')
+
+    // User begins editing quiet_start to 23:15
+    fireEvent.change(screen.getByTestId('config-quiet-start-hour'), { target: { value: '23' } })
+    fireEvent.change(screen.getByTestId('config-quiet-start-minute'), { target: { value: '15' } })
+    expect(screen.getByTestId('config-sync-state')).toHaveTextContent('Unsaved changes')
+
+    // Incoming external /config update should not clobber active draft
+    act(() => {
+      activeClient.emit(
+        'message',
+        'smartkos/kos_kamar_01/config',
+        JSON.stringify({ quiet_end: '06:45' }),
+      )
+    })
+
+    expect(screen.getByTestId('config-quiet-start-hour')).toHaveValue('23')
+    expect(screen.getByTestId('config-quiet-start-minute')).toHaveValue('15')
+    expect(screen.getByTestId('config-sync-state')).toHaveTextContent(
+      'Unsaved changes · Broker updated',
+    )
+
+    // Cancel reverts draft to latest broker config and clears isDirty
+    fireEvent.click(screen.getByTestId('config-cancel-button'))
+    expect(screen.getByTestId('config-quiet-start-hour')).toHaveValue('22')
+    expect(screen.getByTestId('config-quiet-start-minute')).toHaveValue('0')
+    expect(screen.getByTestId('config-quiet-end-minute')).toHaveValue('45')
+    expect(screen.getByTestId('config-sync-state')).toHaveTextContent('Synced from broker')
   })
 })

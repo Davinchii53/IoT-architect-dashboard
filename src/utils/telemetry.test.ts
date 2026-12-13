@@ -3,7 +3,6 @@ import { DEFAULT_ROOM_CONFIG, buildConfigStorageKey } from '../config/mqttConfig
 import type { AlertRecord, TelemetryPoint } from '../types/mqtt'
 import {
   evaluateRoomAcousticState,
-  formatHourLabel,
   formatQuietWindowSummary,
   formatWibDateTime,
   formatWibTime,
@@ -12,7 +11,7 @@ import {
   mergeAlertRecord,
   mergeTelemetryPoint,
   parseAlertPayload,
-  parseConfigPayload,
+  parseConfigMessageJson,
   parseStatusPayload,
   parseTelemetryPayload,
   saveStoredRoomConfig,
@@ -41,6 +40,24 @@ describe('MQTT payload parsers', () => {
       buffered: false,
     })
     expect(parseTelemetryPayload('{"ts":"1764950400"}')).toBeNull()
+
+    const esp32MinuteTelemetry = parseTelemetryPayload(
+      '{"db":43.2,"time":"22:35","quiet_active":true,"quiet_start":"22:30","quiet_end":"06:15","enabled":true,"threshold_db":65,"breach_duration_s":5}',
+    )
+    expect(esp32MinuteTelemetry).toMatchObject({
+      db_avg: 43.2,
+      db_peak: 43.2,
+      quiet_hours: true,
+      quiet_active: true,
+      quiet_start: '22:30',
+      quiet_end: '06:15',
+      enabled: true,
+      threshold_db: 65,
+      breach_duration_s: 5,
+      db: 43.2,
+      time: '22:35',
+      buffered: false,
+    })
   })
 
   it('parses valid alert payloads and rejects malformed payloads', () => {
@@ -58,100 +75,50 @@ describe('MQTT payload parsers', () => {
     expect(parseAlertPayload('{"ts":1764950412,"db_avg":68.5}')).toBeNull()
   })
 
-  it('parses valid config payloads and rejects invalid hours, thresholds, durations, or types', () => {
+  it('parses canonical, legacy, and partial config payloads and rejects empty/corrupt JSON', () => {
     expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60.0,"breach_duration_s":3}',
+      parseConfigMessageJson(
+        '{"enabled":true,"quiet_start":"22:30","quiet_end":"06:15","threshold_db":65,"breach_duration_s":5}',
       ),
     ).toEqual({
       enabled: true,
-      start_hour: 22,
-      end_hour: 6,
-      threshold_db: 60,
-      breach_duration_s: 3,
+      quiet_start: '22:30',
+      quiet_end: '06:15',
+      threshold_db: 65,
+      breach_duration_s: 5,
     })
 
-    // Legacy 4-field payload defaults breach_duration_s to 3
+    // Legacy 4-field payload migrates start_hour/end_hour and defaults breach_duration_s to 3
     expect(
-      parseConfigPayload('{"enabled":false,"start_hour":0,"end_hour":0,"threshold_db":55.55}'),
+      parseConfigMessageJson('{"enabled":false,"start_hour":0,"end_hour":0,"threshold_db":55.55}'),
     ).toEqual({
       enabled: false,
-      start_hour: 0,
-      end_hour: 0,
+      quiet_start: '00:00',
+      quiet_end: '00:00',
       threshold_db: 55.6,
       breach_duration_s: 3,
     })
 
+    // Partial update preserves previous config fields
     expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":1}',
-      ),
+      parseConfigMessageJson('{"quiet_end":"06:45"}', {
+        enabled: true,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
+        threshold_db: 65,
+        breach_duration_s: 5,
+      }),
     ).toEqual({
       enabled: true,
-      start_hour: 22,
-      end_hour: 6,
-      threshold_db: 60,
-      breach_duration_s: 1,
+      quiet_start: '22:30',
+      quiet_end: '06:45',
+      threshold_db: 65,
+      breach_duration_s: 5,
     })
 
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":30}',
-      ),
-    ).toEqual({
-      enabled: true,
-      start_hour: 22,
-      end_hour: 6,
-      threshold_db: 60,
-      breach_duration_s: 30,
-    })
-
-    expect(
-      parseConfigPayload(
-        '{"enabled":"yes","start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":3}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":24,"end_hour":6,"threshold_db":60,"breach_duration_s":3}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22.5,"end_hour":6,"threshold_db":60,"breach_duration_s":3}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":25,"breach_duration_s":3}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":105,"breach_duration_s":3}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":0}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":31}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":2.5}',
-      ),
-    ).toBeNull()
-    expect(
-      parseConfigPayload(
-        '{"enabled":true,"start_hour":22,"end_hour":6,"threshold_db":60,"breach_duration_s":"3"}',
-      ),
-    ).toBeNull()
-    expect(parseConfigPayload('not-json')).toBeNull()
+    expect(parseConfigMessageJson('{}')).toBeNull()
+    expect(parseConfigMessageJson('{"enabled":"yes"}')).toBeNull()
+    expect(parseConfigMessageJson('not-json')).toBeNull()
   })
 })
 
@@ -160,16 +127,44 @@ describe('Room config storage and quiet window helpers', () => {
     window.localStorage.clear()
   })
 
-  it('loads default config when empty or corrupt and persists round-trips', () => {
+  it('loads default config, migrates legacy localStorage cleanly, and persists round-trips', () => {
     expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(DEFAULT_ROOM_CONFIG)
 
     window.localStorage.setItem(buildConfigStorageKey('kos_kamar_01'), '{corrupt')
     expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(DEFAULT_ROOM_CONFIG)
 
+    // Legacy start_hour / end_hour entry migrates cleanly in-place
+    window.localStorage.setItem(
+      buildConfigStorageKey('kos_kamar_01'),
+      JSON.stringify({
+        enabled: true,
+        start_hour: 22,
+        end_hour: 6,
+        threshold_db: 62,
+        breach_duration_s: 4,
+      }),
+    )
+    expect(loadStoredRoomConfig('kos_kamar_01')).toEqual({
+      enabled: true,
+      quiet_start: '22:00',
+      quiet_end: '06:00',
+      threshold_db: 62,
+      breach_duration_s: 4,
+    })
+    expect(
+      JSON.parse(window.localStorage.getItem(buildConfigStorageKey('kos_kamar_01')) ?? '{}'),
+    ).toEqual({
+      enabled: true,
+      quiet_start: '22:00',
+      quiet_end: '06:00',
+      threshold_db: 62,
+      breach_duration_s: 4,
+    })
+
     const custom = {
       enabled: true,
-      start_hour: 0,
-      end_hour: 0,
+      quiet_start: '22:30',
+      quiet_end: '06:15',
       threshold_db: 54.5,
       breach_duration_s: 8,
     }
@@ -177,79 +172,78 @@ describe('Room config storage and quiet window helpers', () => {
     expect(loadStoredRoomConfig('kos_kamar_01')).toEqual(custom)
   })
 
-  it('formats hours, summaries, and 24-hour horizon segments', () => {
-    expect(formatHourLabel(0)).toBe('00:00')
-    expect(formatHourLabel(22)).toBe('22:00')
-
+  it('formats HH:MM summaries and minute-accurate 24-hour horizon segments', () => {
     expect(
       formatQuietWindowSummary({
         enabled: true,
-        start_hour: 22,
-        end_hour: 6,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
         threshold_db: 60,
         breach_duration_s: 3,
       }),
-    ).toBe('22:00 – 06:00')
+    ).toBe('22:30 – 06:15')
     expect(
       formatQuietWindowSummary({
         enabled: true,
-        start_hour: 0,
-        end_hour: 0,
+        quiet_start: '00:00',
+        quiet_end: '00:00',
         threshold_db: 60,
         breach_duration_s: 3,
       }),
-    ).toBe('24/7 (Always On)')
+    ).toBe('00:00 – 00:00 (Window disabled)')
     expect(
       formatQuietWindowSummary({
         enabled: false,
-        start_hour: 22,
-        end_hour: 6,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
         threshold_db: 60,
         breach_duration_s: 3,
       }),
     ).toBe('Disabled')
 
-    // Overnight 22 -> 6 wraps into [0..25%] and [91.66%..100%]
+    // Overnight 22:30 -> 06:15 wraps into [0..375/1440] and [1350/1440..100%]
     const overnight = getQuietWindowSegments({
       enabled: true,
-      start_hour: 22,
-      end_hour: 6,
+      quiet_start: '22:30',
+      quiet_end: '06:15',
       threshold_db: 60,
       breach_duration_s: 3,
     })
     expect(overnight).toHaveLength(2)
-    expect(overnight[0]).toEqual({ leftPercent: 0, widthPercent: 25 })
-    expect(overnight[1].leftPercent).toBeCloseTo((22 / 24) * 100)
-    expect(overnight[1].widthPercent).toBeCloseTo((2 / 24) * 100)
+    expect(overnight[0].leftPercent).toBe(0)
+    expect(overnight[0].widthPercent).toBeCloseTo((375 / 1440) * 100)
+    expect(overnight[1].leftPercent).toBeCloseTo((1350 / 1440) * 100)
+    expect(overnight[1].widthPercent).toBeCloseTo((90 / 1440) * 100)
 
-    // Daytime 9 -> 17
+    // Same-day 14:05 -> 14:10
+    const sameDay = getQuietWindowSegments({
+      enabled: true,
+      quiet_start: '14:05',
+      quiet_end: '14:10',
+      threshold_db: 60,
+      breach_duration_s: 3,
+    })
+    expect(sameDay).toHaveLength(1)
+    expect(sameDay[0].leftPercent).toBeCloseTo((845 / 1440) * 100)
+    expect(sameDay[0].widthPercent).toBeCloseTo((5 / 1440) * 100)
+
+    // Matching start and end disables quiet window
     expect(
       getQuietWindowSegments({
         enabled: true,
-        start_hour: 9,
-        end_hour: 17,
+        quiet_start: '00:00',
+        quiet_end: '00:00',
         threshold_db: 60,
         breach_duration_s: 3,
       }),
-    ).toEqual([{ leftPercent: 37.5, widthPercent: (8 / 24) * 100 }])
-
-    // 24/7 mode
-    expect(
-      getQuietWindowSegments({
-        enabled: true,
-        start_hour: 0,
-        end_hour: 0,
-        threshold_db: 60,
-        breach_duration_s: 3,
-      }),
-    ).toEqual([{ leftPercent: 0, widthPercent: 100 }])
+    ).toEqual([])
 
     // Disabled
     expect(
       getQuietWindowSegments({
         enabled: false,
-        start_hour: 22,
-        end_hour: 6,
+        quiet_start: '22:30',
+        quiet_end: '06:15',
         threshold_db: 60,
         breach_duration_s: 3,
       }),

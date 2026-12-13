@@ -31,6 +31,14 @@ export interface TelemetryPayload {
   db_peak: number
   quiet_hours: boolean
   buffered: boolean
+  db?: number
+  time?: string
+  quiet_active?: boolean
+  quiet_start?: string
+  quiet_end?: string
+  enabled?: boolean
+  threshold_db?: number
+  breach_duration_s?: number
 }
 
 export interface TelemetryPoint extends TelemetryPayload {
@@ -54,15 +62,17 @@ export interface AlertRecord extends AlertPayload {
 
 /**
  * Bidirectional config contract for `smartkos/<roomId>/config` (retained JSON).
- * Synchronized between the dashboard (localStorage + UI) and ESP32 NVS flash.
+ * Synchronized between the dashboard (localStorage + UI), ESP32 NVS flash, and Telegram bridge.
  */
-export interface RoomConfigPayload {
+export interface RoomConfig {
   enabled: boolean
-  start_hour: number
-  end_hour: number
+  quiet_start: string
+  quiet_end: string
   threshold_db: number
   breach_duration_s: number
 }
+
+export type RoomConfigPayload = RoomConfig
 
 export type RoomAcousticState = 'quiet' | 'breach' | 'unknown'
 

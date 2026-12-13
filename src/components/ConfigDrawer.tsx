@@ -9,11 +9,13 @@ import {
 } from '../config/mqttConfig'
 import type { BrokerConnectionState, RoomConfigPayload } from '../types/mqtt'
 import {
-  formatHourLabel,
-  formatQuietWindowSummary,
-  formatWibTime,
-  is24x7QuietHours,
-} from '../utils/telemetry'
+  buildHHMM,
+  describeQuietWindow,
+  isSameRoomConfig,
+  parseHHMM,
+  toCanonicalRoomConfig,
+} from '../utils/quietHours'
+import { formatQuietWindowSummary, formatWibTime } from '../utils/telemetry'
 
 interface ConfigDrawerProps {
   open: boolean
@@ -27,12 +29,11 @@ interface ConfigDrawerProps {
 }
 
 const HOURS = Array.from({ length: 24 }, (_, idx) => idx)
+const MINUTES = Array.from({ length: 60 }, (_, idx) => idx)
 
 function getScheduleModeLabel(draft: RoomConfigPayload): string {
   if (!draft.enabled) return 'Enforcement Disabled'
-  if (draft.start_hour === draft.end_hour) return '24/7 Mode'
-  if (draft.start_hour > draft.end_hour) return 'Overnight Window'
-  return 'Daytime Window'
+  return describeQuietWindow(draft.quiet_start, draft.quiet_end).label
 }
 
 function ConfigDrawerContent({
@@ -44,8 +45,11 @@ function ConfigDrawerContent({
   onClose,
   onPublishConfig,
 }: Omit<ConfigDrawerProps, 'open'>) {
-  const [prevConfig, setPrevConfig] = useState<RoomConfigPayload>(config)
-  const [draft, setDraft] = useState<RoomConfigPayload>(config)
+  const canonicalConfig = toCanonicalRoomConfig(config)
+  const [prevConfig, setPrevConfig] = useState<RoomConfigPayload>(canonicalConfig)
+  const [draft, setDraft] = useState<RoomConfigPayload>(canonicalConfig)
+  const [isDirty, setIsDirty] = useState(false)
+  const [brokerUpdatedWhileDirty, setBrokerUpdatedWhileDirty] = useState(false)
   const [statusFeedback, setStatusFeedback] = useState<{
     tone: 'success' | 'info' | 'warning'
     message: string
@@ -54,15 +58,14 @@ function ConfigDrawerContent({
   const [submitting, setSubmitting] = useState(false)
   const savedTimerRef = useRef<number | null>(null)
 
-  if (
-    prevConfig.enabled !== config.enabled ||
-    prevConfig.start_hour !== config.start_hour ||
-    prevConfig.end_hour !== config.end_hour ||
-    prevConfig.threshold_db !== config.threshold_db ||
-    prevConfig.breach_duration_s !== config.breach_duration_s
-  ) {
-    setPrevConfig(config)
-    setDraft(config)
+  if (!isSameRoomConfig(prevConfig, canonicalConfig)) {
+    setPrevConfig(canonicalConfig)
+    if (isDirty) {
+      setBrokerUpdatedWhileDirty(!isSameRoomConfig(draft, canonicalConfig))
+    } else {
+      setDraft(canonicalConfig)
+      setBrokerUpdatedWhileDirty(false)
+    }
   }
 
   const clearSavedTimer = () => {
@@ -90,7 +93,26 @@ function ConfigDrawerContent({
     clearSavedTimer()
     setSavedConfirmed(false)
     setStatusFeedback(null)
-    setDraft(updater)
+    const next = toCanonicalRoomConfig(updater(draft), draft)
+    const dirty = !isSameRoomConfig(next, canonicalConfig)
+    setDraft(next)
+    setIsDirty(dirty)
+    if (!dirty) {
+      setBrokerUpdatedWhileDirty(false)
+    }
+  }
+
+  const handleCancel = () => {
+    if (isDirty) {
+      clearSavedTimer()
+      setDraft(canonicalConfig)
+      setIsDirty(false)
+      setBrokerUpdatedWhileDirty(false)
+      setSavedConfirmed(false)
+      setStatusFeedback(null)
+      return
+    }
+    onClose()
   }
 
   const handleThresholdChange = (rawValue: string) => {
@@ -117,7 +139,10 @@ function ConfigDrawerContent({
     setStatusFeedback(null)
 
     try {
-      const result = await onPublishConfig(draft)
+      const payloadToPublish = toCanonicalRoomConfig(draft, canonicalConfig)
+      const result = await onPublishConfig(payloadToPublish)
+      setIsDirty(false)
+      setBrokerUpdatedWhileDirty(false)
       if (result.syncedToBroker) {
         setSavedConfirmed(true)
         setStatusFeedback({
@@ -146,8 +171,12 @@ function ConfigDrawerContent({
   }
 
   const scheduleModeLabel = getScheduleModeLabel(draft)
-  const is24x7 = is24x7QuietHours(draft)
+  const windowDescription = describeQuietWindow(draft.quiet_start, draft.quiet_end)
+  const isDisabledWindow = windowDescription.type === 'disabled-window'
   const windowSummary = formatQuietWindowSummary(draft)
+  const startParts = parseHHMM(draft.quiet_start)
+  const endParts = parseHHMM(draft.quiet_end)
+  const canonicalPreview = toCanonicalRoomConfig(draft, canonicalConfig)
   const brokerReady = !isDemoMode && brokerState === 'connected'
 
   return (
@@ -215,11 +244,31 @@ function ConfigDrawerContent({
                       : 'Broker offline · Will save locally'}
                 </span>
               </div>
-              {lastConfigSyncAt && (
-                <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                  Synced {formatWibTime(lastConfigSyncAt)}
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  data-testid="config-sync-state"
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                    isDirty
+                      ? 'border-[var(--accent-peak-border)] bg-[var(--accent-peak-soft)] text-[var(--accent-peak)]'
+                      : lastConfigSyncAt
+                        ? 'border-[var(--accent-quiet-border)] bg-[var(--accent-quiet-soft)] text-[var(--accent-quiet)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {isDirty
+                    ? brokerUpdatedWhileDirty
+                      ? 'Unsaved changes · Broker updated'
+                      : 'Unsaved changes'
+                    : lastConfigSyncAt
+                      ? 'Synced from broker'
+                      : 'Local config'}
                 </span>
-              )}
+                {lastConfigSyncAt && (
+                  <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                    {formatWibTime(lastConfigSyncAt)}
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* 1. Quiet Hours Enabled Toggle */}
@@ -253,20 +302,20 @@ function ConfigDrawerContent({
               </button>
             </div>
 
-            {/* 2. Start & End Hour Selectors */}
+            {/* 2. Quiet Start & Quiet End 24-Hour Minute-Precision Selectors */}
             <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   <Clock className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                  <span>Active Window (WIB)</span>
+                  <span>Active Window (WIB 24h)</span>
                 </div>
                 <span
                   data-testid="config-schedule-mode"
                   className={`font-mono-num rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                     !draft.enabled
                       ? 'border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)]'
-                      : is24x7
-                        ? 'border-[var(--accent-buffered-border)] bg-[var(--accent-buffered-soft)] text-[var(--accent-buffered)]'
+                      : isDisabledWindow
+                        ? 'border-[var(--accent-peak-border)] bg-[var(--accent-peak-soft)] text-[var(--accent-peak)]'
                         : 'border-[var(--accent-quiet-border)] bg-[var(--accent-quiet-soft)] text-[var(--accent-quiet)]'
                   }`}
                 >
@@ -274,57 +323,107 @@ function ConfigDrawerContent({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Start Hour
-                  <select
-                    data-testid="config-start-hour"
-                    value={draft.start_hour}
-                    onChange={(e) =>
-                      updateDraft((prev) => ({
-                        ...prev,
-                        start_hour: Number(e.target.value),
-                      }))
-                    }
-                    className="font-mono-num mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                  >
-                    {HOURS.map((hour) => (
-                      <option key={`start-${hour}`} value={hour}>
-                        {formatHourLabel(hour)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs font-medium text-[var(--text-secondary)]">
+                    Quiet Start ({startParts.formatted})
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label="Quiet Start Hour"
+                      data-testid="config-quiet-start-hour"
+                      value={startParts.hour}
+                      onChange={(e) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          quiet_start: buildHHMM(Number(e.target.value), startParts.minute),
+                        }))
+                      }
+                      className="font-mono-num w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-sm text-[var(--text-primary)]"
+                    >
+                      {HOURS.map((hour) => (
+                        <option key={`start-hh-${hour}`} value={hour}>
+                          {String(hour).padStart(2, '0')} h
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Quiet Start Minute"
+                      data-testid="config-quiet-start-minute"
+                      value={startParts.minute}
+                      onChange={(e) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          quiet_start: buildHHMM(startParts.hour, Number(e.target.value)),
+                        }))
+                      }
+                      className="font-mono-num w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-sm text-[var(--text-primary)]"
+                    >
+                      {MINUTES.map((minute) => (
+                        <option key={`start-mm-${minute}`} value={minute}>
+                          {String(minute).padStart(2, '0')} m
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </fieldset>
 
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  End Hour
-                  <select
-                    data-testid="config-end-hour"
-                    value={draft.end_hour}
-                    onChange={(e) =>
-                      updateDraft((prev) => ({
-                        ...prev,
-                        end_hour: Number(e.target.value),
-                      }))
-                    }
-                    className="font-mono-num mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                  >
-                    {HOURS.map((hour) => (
-                      <option key={`end-${hour}`} value={hour}>
-                        {formatHourLabel(hour)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs font-medium text-[var(--text-secondary)]">
+                    Quiet End ({endParts.formatted})
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label="Quiet End Hour"
+                      data-testid="config-quiet-end-hour"
+                      value={endParts.hour}
+                      onChange={(e) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          quiet_end: buildHHMM(Number(e.target.value), endParts.minute),
+                        }))
+                      }
+                      className="font-mono-num w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-sm text-[var(--text-primary)]"
+                    >
+                      {HOURS.map((hour) => (
+                        <option key={`end-hh-${hour}`} value={hour}>
+                          {String(hour).padStart(2, '0')} h
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Quiet End Minute"
+                      data-testid="config-quiet-end-minute"
+                      value={endParts.minute}
+                      onChange={(e) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          quiet_end: buildHHMM(endParts.hour, Number(e.target.value)),
+                        }))
+                      }
+                      className="font-mono-num w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-sm text-[var(--text-primary)]"
+                    >
+                      {MINUTES.map((minute) => (
+                        <option key={`end-mm-${minute}`} value={minute}>
+                          {String(minute).padStart(2, '0')} m
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </fieldset>
               </div>
 
-              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                Tip: Setting <span className="font-medium text-[var(--text-secondary)]">Start = End</span>{' '}
-                (e.g., <span className="font-mono-num">00:00</span> to{' '}
-                <span className="font-mono-num">00:00</span>) enables 24/7 mode. When Start &gt; End
-                (e.g., <span className="font-mono-num">22:00</span> to{' '}
-                <span className="font-mono-num">06:00</span>), quiet hours wrap overnight.
-              </p>
+              <div
+                data-testid="config-schedule-badge"
+                className={`rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
+                  isDisabledWindow
+                    ? 'border-[var(--accent-peak-border)] bg-[var(--accent-peak-soft)] text-[var(--accent-peak)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <span className="font-semibold">{windowDescription.label}:</span>{' '}
+                <span className="font-mono-num">{windowDescription.detail}</span>
+              </div>
             </div>
 
             {/* 3. Noise Threshold (dB) Slider + Numeric Input */}
@@ -429,7 +528,7 @@ function ConfigDrawerContent({
                 Retained MQTT Payload (QoS 1)
               </p>
               <pre className="font-mono-num overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] p-3.5 text-[11px] text-[var(--text-primary)]">
-                {JSON.stringify(draft, null, 2)}
+                {JSON.stringify(canonicalPreview, null, 2)}
               </pre>
             </div>
 
@@ -454,10 +553,11 @@ function ConfigDrawerContent({
           <div className="mt-5 flex items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] pt-4">
             <button
               type="button"
-              onClick={onClose}
+              data-testid="config-cancel-button"
+              onClick={handleCancel}
               className="min-h-[40px] rounded-full border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)]"
             >
-              Close
+              {isDirty ? 'Cancel' : 'Close'}
             </button>
             <button
               type="submit"

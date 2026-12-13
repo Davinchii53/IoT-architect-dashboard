@@ -1,5 +1,5 @@
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt'
-import { buildRoomTopics } from '../config/mqttConfig'
+import { DEFAULT_ROOM_CONFIG, buildRoomTopics } from '../config/mqttConfig'
 import type {
   AlertPayload,
   BrokerConnectionState,
@@ -8,9 +8,10 @@ import type {
   RoomTopics,
   TelemetryPayload,
 } from '../types/mqtt'
+import { toCanonicalRoomConfig } from '../utils/quietHours'
 import {
   parseAlertPayload,
-  parseConfigPayload,
+  parseConfigMessageJson,
   parseStatusPayload,
   parseTelemetryPayload,
 } from '../utils/telemetry'
@@ -37,6 +38,7 @@ export interface ConnectSmartKosOptions {
   clientId: string
   roomId: string
   handlers: SmartKosMqttHandlers
+  getCurrentConfig?: () => RoomConfigPayload
   clientFactory?: (url: string, options: IClientOptions) => MqttClient
 }
 
@@ -50,6 +52,7 @@ export function connectSmartKosMqtt({
   clientId,
   roomId,
   handlers,
+  getCurrentConfig,
   clientFactory,
 }: ConnectSmartKosOptions): SmartKosMqttConnection {
   const topics = buildRoomTopics(roomId)
@@ -137,7 +140,7 @@ export function connectSmartKosMqtt({
     }
 
     if (topic === topics.config) {
-      const parsed = parseConfigPayload(raw)
+      const parsed = parseConfigMessageJson(raw, getCurrentConfig?.() ?? DEFAULT_ROOM_CONFIG)
       if (parsed) {
         handlers.onConfigMessage?.(parsed)
       } else {
@@ -157,7 +160,8 @@ export function connectSmartKosMqtt({
           reject(new Error('Cannot publish config while MQTT broker is disconnected'))
           return
         }
-        client.publish(topics.config, JSON.stringify(config), { qos: 1, retain: true }, (err) => {
+        const canonical = toCanonicalRoomConfig(config, getCurrentConfig?.() ?? DEFAULT_ROOM_CONFIG)
+        client.publish(topics.config, JSON.stringify(canonical), { qos: 1, retain: true }, (err) => {
           if (err) {
             reject(err)
           } else {

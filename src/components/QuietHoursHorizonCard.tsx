@@ -13,6 +13,7 @@ interface QuietHoursHorizonCardProps {
   nextTransitionLabel: string
   dayProgressPercent: number
   roomConfig: RoomConfigPayload
+  lastConfigSyncAt: number | null
   wildcardTopic: string
   totalPacketsReceived: number
   lastPacketAt: number | null
@@ -27,6 +28,7 @@ export function QuietHoursHorizonCard({
   nextTransitionLabel,
   dayProgressPercent,
   roomConfig,
+  lastConfigSyncAt,
   wildcardTopic,
   totalPacketsReceived,
   lastPacketAt,
@@ -107,14 +109,24 @@ export function QuietHoursHorizonCard({
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span>{nextTransitionLabel}</span>
-            <span
-              data-testid="quiet-window-summary"
-              className={`font-mono-num text-[11px] ${
-                roomConfig.enabled ? 'text-[var(--accent-buffered)]' : 'text-[var(--text-muted)]'
-              }`}
-            >
-              Quiet window: {quietSummary}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {lastConfigSyncAt !== null && (
+                <span
+                  data-testid="horizon-config-synced-badge"
+                  className="rounded-full border border-[var(--accent-quiet-border)] bg-[var(--accent-quiet-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-quiet)]"
+                >
+                  Synced from broker
+                </span>
+              )}
+              <span
+                data-testid="quiet-window-summary"
+                className={`font-mono-num text-[11px] ${
+                  roomConfig.enabled ? 'text-[var(--accent-buffered)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Quiet window: {quietSummary}
+              </span>
+            </div>
           </div>
         </div>
 

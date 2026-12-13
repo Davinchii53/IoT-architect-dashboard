@@ -1,6 +1,6 @@
 import { Moon } from 'lucide-react'
 import { DEFAULT_BREACH_DURATION_S, DEFAULT_THRESHOLD_DB } from '../config/mqttConfig'
-import type { AlertRecord, TelemetryPoint } from '../types/mqtt'
+import type { AlertRecord, RoomConfigPayload, TelemetryPoint } from '../types/mqtt'
 import { evaluateRoomAcousticState, formatDb, formatWibTime } from '../utils/telemetry'
 
 interface AcousticDialCardProps {
@@ -10,6 +10,7 @@ interface AcousticDialCardProps {
   lastBufferedSyncAt: number | null
   thresholdDb?: number
   breachDurationS?: number
+  roomConfig?: RoomConfigPayload
 }
 
 const DIAL_MIN_DB = 25
@@ -47,9 +48,16 @@ export function AcousticDialCard({
   lastBufferedSyncAt,
   thresholdDb = DEFAULT_THRESHOLD_DB,
   breachDurationS = DEFAULT_BREACH_DURATION_S,
+  roomConfig,
 }: AcousticDialCardProps) {
   const evaluation = evaluateRoomAcousticState(latestTelemetry, thresholdDb, breachDurationS)
-  const quietHoursActive = latestTelemetry ? latestTelemetry.quiet_hours : null
+  const quietHoursActive = latestTelemetry
+    ? (latestTelemetry.quiet_active ?? latestTelemetry.quiet_hours)
+    : null
+  const scheduleSuffix =
+    roomConfig && roomConfig.enabled && roomConfig.quiet_start !== roomConfig.quiet_end
+      ? ` · ${roomConfig.quiet_start} – ${roomConfig.quiet_end}`
+      : ''
 
   const trackPath = describeArc(CENTER, CENTER, RADIUS, START_ANGLE, START_ANGLE + SWEEP_ANGLE)
   const valueAngle = latestTelemetry ? dbToAngle(latestTelemetry.db_avg) : START_ANGLE
@@ -103,10 +111,12 @@ export function AcousticDialCard({
           <Moon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
           <span className="whitespace-nowrap">
             {quietHoursActive === true
-              ? 'Quiet Hours Active'
+              ? `Quiet Hours Active${scheduleSuffix}`
               : quietHoursActive === false
-                ? 'Quiet Hours Inactive'
-                : 'Quiet Hours —'}
+                ? `Quiet Hours Inactive${scheduleSuffix}`
+                : roomConfig && !roomConfig.enabled
+                  ? 'Quiet Hours Disabled'
+                  : `Quiet Hours —${scheduleSuffix}`}
           </span>
         </span>
       </div>
