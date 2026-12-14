@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "daemons": {
+    "telegram-bridge": {
+      "root": "telegram-bridge/",
+      "entrypoint": "Dockerfile",
+      "instances": { "sin1": 1 },
+      "resources": { "requests": { "memory": "1Gi" } },
+      "terminationGracePeriodSeconds": 15
+    }
+  }
+}
