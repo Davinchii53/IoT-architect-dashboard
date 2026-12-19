@@ -4,7 +4,7 @@
     "telegram-bridge": {
       "root": "telegram-bridge/",
       "entrypoint": "Dockerfile",
-      "instances": { "sin1": 1 },
+      "instances": {},
       "resources": { "requests": { "memory": "1Gi" } },
       "terminationGracePeriodSeconds": 15
     }
